@@ -76,6 +76,10 @@ var LABEL_TIME_WEEKDAY = 'Time available per session: weekday (minutes)';
 var LABEL_TIME_WEEKEND = 'Time available per session: weekend (minutes)';
 var LABEL_DAYS_AVAILABLE = 'Days available to train';
 var LABEL_FIXED_REST = 'Fixed rest days';
+var LABEL_VOLUME = 'Current weekly volume (km or miles)';
+var LABEL_RUNS = 'Runs per week';
+var RETURN_PATTERN = /\b(not\s+(been\s+)?running|unable\s+to\s+run|return(ing)?\s+to\s+running|couch\s+to\s+5k|run\s*\/\s*walk|walk\s+breaks?|minutes?\s+walk)\b/i;
+var PRONOUN_PATTERN = /\b(she|her|hers|he|him|his)\b/gi;
 var HOLIDAY_FROM = /^Holiday or travel (\d+): from \(date\)$/;
 var MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -129,6 +133,44 @@ var BRIEF_SECTIONS = [
     defaultText: 'Follow the runner\'s choice for each B race: "Race it" is a milestone, "Run it as training" is controlled, "Coach to advise" is controlled.' }
 ];
 var B_RACES_SECTION = 'B races';
+
+// Template v8.3: the Brief's Plan type setting. Each type gives the AI its own rules (inserted in the
+// prompt) and the checker its limits. Run days are any running session; quality is Tempo or Interval.
+var RUN_TOKENS = ['Easy', 'Steady', 'Tempo', 'Interval', 'Long', 'Race', 'BRace'];
+var QUALITY_TOKENS = ['Tempo', 'Interval'];
+var COMPLIANCE_STATUSES = ['followed', 'departed'];
+var PLAN_TYPES = {
+  'Run/Walk': {
+    rules: 'For a runner returning from a break or new to running. Use only Easy runs: run/walk (for example Easy 6x3min walk 1min) ' +
+      'until the runner is ready for continuous running (for example Easy 20min). No Long, Steady, Tempo or Interval. Use Strength, ' +
+      'Cross and Rest as needed. At most 3 run days a week, and never two run days in a row, Sunday to Monday included. Write every run ' +
+      'as a duration, whatever the primary metric. Start week 1 small. Progress the longest continuous run and the total running time ' +
+      'step by step: lengthen the runs and shorten or drop the walks over the weeks, within the coach\'s limits. No taper: keep the race week light.',
+    tokens: ['Easy', 'Strength', 'Cross', 'Rest', 'Race', 'BRace'],
+    maxRunDays: 3,
+    noBackToBackRuns: true
+  },
+  'Foundation': {
+    rules: 'For a runner who runs continuously but with little structure or low volume. Weeks 1 to 3: Easy, Steady and Long runs only. ' +
+      'From week 4, at most one Tempo or Interval session a week. Raise weekly volume by no more than about 10 percent a week. ' +
+      'Keep the long run to about a third of the week or less.',
+    maxQuality: 1,
+    qualityFromWeek: 4
+  },
+  'Development': {
+    rules: 'For a regular runner who wants to improve. At most two Tempo or Interval sessions a week, never on consecutive days. ' +
+      'Follow the load strategy. Keep the long run to about 30 percent of the week.',
+    maxQuality: 2,
+    noBackToBackQuality: true
+  },
+  'Performance': {
+    rules: 'For an experienced runner with a time goal. At most two Tempo or Interval sessions a week, never on consecutive days. ' +
+      'Quality may also sit inside the long run: write the day as Long and describe the quality part in the coach note and the note ' +
+      'for the athlete. Follow the load strategy, with clear peak weeks before the taper.',
+    maxQuality: 2,
+    noBackToBackQuality: true
+  }
+};
 var HEALTH_SECTION = 'Training adjustments from health';
 var QUESTIONS_SECTION = 'Questions for the AI';
 var SETTING = {
@@ -136,7 +178,8 @@ var SETTING = {
   metric: 'Primary metric',
   load: 'Load strategy',
   cut: 'Down-week cut',
-  warmup: 'Warm-up and cool-down (minutes each)'
+  warmup: 'Warm-up and cool-down (minutes each)',
+  planType: 'Plan type'
 };
 
 // WP section 4.6. Whole words, ignoring case.
@@ -202,7 +245,11 @@ function buildPrompt(input) {
       .split('{{RACE_DATE}}').join(formatLongDate_(window.raceDate))
       .split('{{WEEKS_TO_RETURN}}').join(String(window.weeks))
       .split('{{UNITS}}').join(window.units === 'mile' ? 'miles (write distances with "mi")' : 'km')
-      .split('{{COACH_BRIEF}}').join(brief.text);
+      .split('{{COACH_BRIEF}}').join(brief.text)
+      .split('{{PLAN_TYPE_RULES}}').join(brief.planType
+        ? 'Plan type: ' + brief.planType + '. ' + PLAN_TYPES[brief.planType].rules
+        : 'No plan type is set. Use the general rules below.')
+      .split('{{RACE_WEEKDAY}}').join(DAY_NAMES[dayIndex_(window.raceDate)]);
 
     // The import checks the reply against what this prompt asked for
     PropertiesService.getScriptProperties().setProperty(BUILD_KEY_PREFIX + sheetId, JSON.stringify({
@@ -213,6 +260,8 @@ function buildPrompt(input) {
       aiSections: brief.aiSections,
       questions: brief.questions.length,
       warmup: brief.warmup,
+      planType: brief.planType,
+      coachSections: brief.coachSections,
       version: version,
       builtAt: new Date().toISOString()
     }));
@@ -230,6 +279,7 @@ function buildPrompt(input) {
       warnings: startWarnings_(window.planStart, new Date())
         .concat(promptWarnings_(aiCopy.rows, brief.sections))
         .concat(answerWarnings_(aiCopy))
+        .concat(briefClashWarnings_(aiCopy, brief))
     };
   } catch (err) {
     return failure_(err, sheetId, 'prompt', version);
@@ -263,14 +313,17 @@ function importProposal(input) {
       aiSections: expected.aiSections,
       questionsCount: expected.questions,
       units: expected.units,
-      raceDay: dayIndex_(parseDate_(expected.raceDate))
+      raceDay: dayIndex_(parseDate_(expected.raceDate)),
+      planType: expected.planType,
+      coachSections: expected.coachSections
     });
     if (result.errors.length) {
       log_(sheetId, 'import', version, 'invalid');
       return { ok: false, errors: result.errors };
     }
 
-    var warnings = planWarnings_(result.clean.weeks, readAiCopy_(ss), parseDate_(expected.planStart), expected.warmup);
+    var warnings = planWarnings_(result.clean.weeks, readAiCopy_(ss), parseDate_(expected.planStart), expected.warmup)
+      .concat(pronounWarnings_(parsed.data));
     var stamp = Utilities.formatDate(new Date(), 'Europe/London', 'd MMM yyyy HH:mm');
     writeProposalTab_(ss, result.clean, version, stamp, expected);
     writeRationaleTab_(ss, result.clean, version, stamp);
@@ -289,6 +342,7 @@ function importProposal(input) {
         answers: result.clean.plan.answers_to_questions.length,
         bRaces: result.clean.plan.b_races.length,
         warnings: warnings,
+        planType: expected.planType || '',
         expectedFrom: expected.source
       }
     };
@@ -859,6 +913,15 @@ function readBrief_(ss, aiCopy) {
   var cut = setting(SETTING.cut).display || '0.25';
   var warmup = Number(setting(SETTING.warmup).value) || 0;
 
+  // Template v8.3. Sheets made before it have no Plan type row and get no plan type rules.
+  var planTypeRow = findRow(SETTING.planType);
+  var planType = planTypeRow === -1 ? '' : String(display[planTypeRow][1] || '').trim();
+  if (planTypeRow === -1) {
+    notes.push('This sheet has no "' + SETTING.planType + '" setting (template v8.3), so no plan type rules were added.');
+  } else if (!PLAN_TYPES[planType]) {
+    problems.push('Choose a "' + SETTING.planType + '" on the Brief tab' + suggestPlanType_(aiCopy) + '.');
+  }
+
   if (problems.length) throw new UserError_(problems.join(' '), 'brief_incomplete', problems);
 
   var settingsLine = 'Plan settings: first week starts ' + formatLongDate_(planStart) +
@@ -874,6 +937,8 @@ function readBrief_(ss, aiCopy) {
     questions: questions,
     planStart: planStart,
     warmup: warmup,
+    planType: planType,
+    coachSections: sections.map(function (s) { return s.name; }).filter(function (n) { return n !== QUESTIONS_SECTION; }),
     notes: notes
   };
 }
@@ -886,7 +951,7 @@ function expectedWindow_(ss, sheetId) {
     return {
       weeks: build.weeks, planStart: build.planStart, raceDate: build.raceDate,
       units: build.units || '', aiSections: build.aiSections || [], questions: build.questions || 0,
-      warmup: build.warmup || 0, source: 'prompt'
+      warmup: build.warmup || 0, planType: build.planType || '', coachSections: build.coachSections, source: 'prompt'
     };
   }
   var aiCopy = readAiCopy_(ss);
@@ -895,7 +960,7 @@ function expectedWindow_(ss, sheetId) {
   return {
     weeks: window.weeks, planStart: isoDate_(window.planStart), raceDate: isoDate_(window.raceDate),
     units: window.units, aiSections: brief.aiSections, questions: brief.questions.length,
-    warmup: brief.warmup || 0, source: 'sheet'
+    warmup: brief.warmup || 0, planType: brief.planType, coachSections: brief.coachSections, source: 'sheet'
   };
 }
 
@@ -922,15 +987,14 @@ function answerWarnings_(aiCopy) {
     : [];
 }
 
-/** Minutes for one day string, or null when it is a distance (no pace is assumed). Tempo and Interval add the warm-up and cool-down. */
+/** Minutes for one day string, walks included, or null when it is a distance (no pace is assumed). Tempo and Interval add the warm-up and cool-down. */
 function sessionMinutes_(text, warmup) {
   var space = text.indexOf(' ');
   if (space === -1) return null;
   var token = text.slice(0, space);
-  var m = QUANTITY_PATTERN.exec(text.slice(space + 1));
-  if (!m) return null;
-  var minutes = m[1] ? (m[2] === 'min' ? Number(m[1]) : null) : (m[5] === 'min' ? Number(m[3]) * Number(m[4]) : null);
-  if (minutes === null) return null;
+  var check = checkDay_(text, [token], '');
+  if (check.error || typeof check.sessionMinutes !== 'number') return null;
+  var minutes = check.sessionMinutes;
   if (token === 'Tempo' || token === 'Interval') minutes += 2 * (Number(warmup) || 0);
   return minutes;
 }
@@ -972,6 +1036,56 @@ function planWarnings_(weeks, aiCopy, planStart, warmup) {
     });
   });
   return warnings;
+}
+
+/** " (... so Run/Walk is likely the right type)" when the runner reports no current running, otherwise "". */
+function suggestPlanType_(aiCopy) {
+  if (!aiCopy) return '';
+  var volume = aiCopy.find(LABEL_VOLUME);
+  var runs = aiCopy.find(LABEL_RUNS);
+  var none = (volume !== '' && Number(volume) === 0) || (runs !== '' && Number(runs) === 0);
+  return none ? ' (the runner reports no current running, so Run/Walk is likely the right type)' : ': Run/Walk, Foundation, Development or Performance';
+}
+
+/** Signs that the Brief was written for a different athlete. Fixed wording only, never the Brief text. */
+function briefClashWarnings_(aiCopy, brief) {
+  var volumeText = aiCopy.find(LABEL_VOLUME);
+  var runsText = aiCopy.find(LABEL_RUNS);
+  var volume = Number(volumeText) || 0;
+  var runs = Number(runsText) || 0;
+  var noRunning = (volumeText !== '' && volume === 0) || (runsText !== '' && runs === 0);
+  var check = ' Check the Brief matches this athlete.';
+  var warnings = [];
+  if (brief.planType === 'Run/Walk' && (volume > 0 || runs > 0)) {
+    warnings.push('Plan type is Run/Walk, but the runner reports current running (weekly volume ' + volume + ', ' + runs + ' runs a week).' + check);
+  }
+  if (brief.planType && brief.planType !== 'Run/Walk' && noRunning) {
+    warnings.push('Plan type is ' + brief.planType + ', but the runner reports no current running.' + check);
+  }
+  var describesReturn = brief.sections.some(function (s) { return RETURN_PATTERN.test(s.text); });
+  if (describesReturn && runs >= 2) {
+    warnings.push('The Brief describes a return to running or run/walk, but the runner reports ' + runs + ' runs a week.' + check);
+  }
+  return warnings;
+}
+
+/** He, she and the rest anywhere in the reply. The runner is "the runner" or "you". */
+function pronounWarnings_(data) {
+  var found = {};
+  var count = 0;
+  var walk = function (v) {
+    if (typeof v === 'string') {
+      (v.match(PRONOUN_PATTERN) || []).forEach(function (w) { found[w.toLowerCase()] = true; count++; });
+    } else if (Array.isArray(v)) {
+      v.forEach(walk);
+    } else if (v && typeof v === 'object') {
+      Object.keys(v).forEach(function (k) { walk(v[k]); });
+    }
+  };
+  walk(data);
+  return count
+    ? ['The reply uses "' + Object.keys(found).join('", "') + '" (' + count + ' times). Change it to "the runner" or "you" before publishing.']
+    : [];
 }
 
 /** Fixed result cells on the Paces tab (template v7), as displayed. */
@@ -1179,6 +1293,7 @@ function validateReply_(data, ctx) {
     if (ctx.phases.indexOf(w.phase) === -1) err(label + ': phase "' + clip_(w.phase) + '" is not a phase on the Lists tab.');
 
     var days = [];
+    var longest = null;
     if (!Array.isArray(w.days) || w.days.length !== 7) {
       err(label + ': "days" must have exactly 7 entries, Monday to Sunday.');
     } else {
@@ -1193,6 +1308,7 @@ function validateReply_(data, ctx) {
         }
         if (check.token === B_RACE_TOKEN) bRaceDays.push({ week: i + 1, day: DAY_SHORT[j], where: where });
         days.push(check.value);
+        if (typeof check.longestRun === 'number' && RUN_TOKENS.indexOf(check.token) !== -1) longest = Math.max(longest || 0, check.longestRun);
       });
     }
 
@@ -1208,6 +1324,7 @@ function validateReply_(data, ctx) {
       week: i + 1,
       phase: guard_(String(w.phase || '')),
       days: days,
+      longestRun: longest,
       target_total: typeof w.target_total_km === 'number' ? w.target_total_km : '',
       note_for_athlete: note,
       coach_note: checkText_(err, label + ' coach_note', w.coach_note, WORD_LIMITS.coach_note, false),
@@ -1258,6 +1375,62 @@ function validateReply_(data, ctx) {
     });
   }
   plan.b_races = bRaces;
+  plan.plan_type = PLAN_TYPES[ctx.planType] ? ctx.planType : '';
+
+  // ---- plan type limits (template v8.3) ----
+  var type = PLAN_TYPES[ctx.planType];
+  if (type) {
+    var tokenOf = function (d) { return String(d || '').split(' ')[0]; };
+    var flat = [];
+    weeks.forEach(function (w) {
+      var label = 'Week ' + w.week;
+      var tokens = w.days.map(tokenOf);
+      tokens.forEach(function (t, j) {
+        flat.push({ week: w.week, day: j, token: t });
+        if (type.tokens && t && type.tokens.indexOf(t) === -1) {
+          err(label + ', ' + DAY_NAMES[j] + ': ' + t + ' is not used in a ' + ctx.planType + ' plan (allowed: ' + type.tokens.join(', ') + ').');
+        }
+      });
+      var runs = tokens.filter(function (t) { return RUN_TOKENS.indexOf(t) !== -1; }).length;
+      var quality = tokens.filter(function (t) { return QUALITY_TOKENS.indexOf(t) !== -1; }).length;
+      if (type.maxRunDays && runs > type.maxRunDays) err(label + ' has ' + runs + ' run days. A ' + ctx.planType + ' plan allows at most ' + type.maxRunDays + '.');
+      if (type.maxQuality !== undefined && quality > type.maxQuality) {
+        err(label + ' has ' + quality + ' Tempo or Interval sessions. A ' + ctx.planType + ' plan allows at most ' + type.maxQuality + ' a week.');
+      }
+      if (type.qualityFromWeek && quality > 0 && w.week < type.qualityFromWeek) {
+        err(label + ' has a Tempo or Interval session. A ' + ctx.planType + ' plan has none before week ' + type.qualityFromWeek + '.');
+      }
+    });
+    for (var k = 0; k + 1 < flat.length; k++) {
+      var a = flat[k];
+      var b = flat[k + 1];
+      var where = 'Week ' + a.week + ', ' + DAY_NAMES[a.day] + ' and the next day';
+      if (type.noBackToBackRuns && RUN_TOKENS.indexOf(a.token) !== -1 && RUN_TOKENS.indexOf(b.token) !== -1) {
+        err(where + ' are both run days. A ' + ctx.planType + ' plan never has two run days in a row.');
+      }
+      if (type.noBackToBackQuality && QUALITY_TOKENS.indexOf(a.token) !== -1 && QUALITY_TOKENS.indexOf(b.token) !== -1) {
+        err(where + ' are both Tempo or Interval. A ' + ctx.planType + ' plan never has them on consecutive days.');
+      }
+    }
+  }
+
+  // ---- brief compliance (prompt v6): one entry for each section the coach specified ----
+  plan.brief_compliance = [];
+  if (Array.isArray(ctx.coachSections)) {
+    plan.brief_compliance = checkObjects_(err, 'plan brief_compliance', p.brief_compliance === undefined ? [] : p.brief_compliance, function (o, where) {
+      checkSectionName_(err, where, o.section, names);
+      var ok = COMPLIANCE_STATUSES.indexOf(o.status) !== -1;
+      if (!ok) err(where + ': "status" must be followed or departed.');
+      return { section: String(o.section || ''), status: ok ? o.status : '', how: checkText_(err, where + ' how', o.how, WORD_LIMITS.short, true) };
+    });
+    ctx.coachSections.forEach(function (name) {
+      var entry = plan.brief_compliance.filter(function (c) { return c.section === name; })[0];
+      var departed = plan.departures.some(function (d) { return d.section === name; });
+      if (!entry) err('plan brief_compliance has no entry for "' + name + '", which the coach specified.');
+      else if (entry.status === 'departed' && !departed) err('plan brief_compliance marks "' + name + '" as departed, but it is not listed under departures.');
+      else if (entry.status === 'followed' && departed) err('plan brief_compliance marks "' + name + '" as followed, but it is listed under departures.');
+    });
+  }
 
   // ---- athlete summary (shown to the runner after the coach edits it) ----
   var athleteSummary = null;
@@ -1320,6 +1493,19 @@ function checkDay_(value, tokens, units) {
   if (space === -1) return { error: '"' + text + '" needs a quantity after ' + token + ', for example ' + token + ' 8km.', token: token, value: '' };
 
   var quantity = text.slice(space + 1);
+
+  // Run/walk: "Easy 5x2min walk 2min" (template v8.3). The walk is not running time.
+  var walk = 0;
+  var walkMatch = /^(.*?)\s+walk\s+(\S+)$/.exec(quantity);
+  if (walkMatch) {
+    if (token !== 'Easy' && token !== 'Long') return { error: '"' + text + '": only Easy or Long runs can have walk breaks.', token: token, value: '' };
+    var wm = /^(\d+(?:\.5)?)min$/.exec(walkMatch[2]);
+    walk = wm ? Number(wm[1]) : 0;
+    if (!wm || walk < 0.5 || walk > 5) {
+      return { error: '"' + text + '": the walk must be whole or half minutes from 0.5 to 5, like walk 1min or walk 1.5min.', token: token, value: '' };
+    }
+    quantity = walkMatch[1];
+  }
   var m = QUANTITY_PATTERN.exec(quantity);
   if (!m) {
     return { error: '"' + text + '": the quantity must be like 8km, 5mi, 25min, 3x10min or 6x400m.', token: token, value: '' };
@@ -1354,8 +1540,18 @@ function checkDay_(value, tokens, units) {
   if (km > MAX_SESSION_KM) return { error: '"' + text + '" is over the ' + MAX_SESSION_KM + ' km (about 28 mi) limit for one session.', token: token, value: '' };
   if (minutes > MAX_SESSION_MIN) return { error: '"' + text + '" is over the ' + MAX_SESSION_MIN + ' minute limit for one session.', token: token, value: '' };
   if (reps > MAX_REPS) return { error: '"' + text + '" is over the ' + MAX_REPS + ' rep limit.', token: token, value: '' };
+  if (walk && !(m[3] && m[5] === 'min')) {
+    return { error: '"' + text + '": a walk break needs repeated runs in minutes, like Easy 5x2min walk 2min.', token: token, value: '' };
+  }
 
-  return { token: token, value: text };
+  // Minutes-based sessions: running time, the whole session with walks, and the longest continuous run
+  var inMinutes = (m[1] && m[2] === 'min') || (m[3] && m[5] === 'min');
+  return {
+    token: token,
+    value: text,
+    sessionMinutes: inMinutes ? minutes + (reps > 1 ? (reps - 1) * walk : 0) : null,
+    longestRun: inMinutes ? (m[3] ? Number(m[4]) : Number(m[1])) : null
+  };
 }
 
 /** A string within its word limit and the hard cap, formula-guarded. Required strings must not be empty. */
@@ -1520,6 +1716,15 @@ function writeRationaleTab_(ss, clean, version, stamp) {
   section('B races', (plan.b_races || []).map(function (b) {
     return 'Week ' + b.week + ' ' + b.day + ', ' + b.distance + ': ' + b.approach + ', target ' + b.target + '. ' + b.reason;
   }));
+  if (plan.plan_type) section('Plan type', [plan.plan_type]);
+  if ((plan.brief_compliance || []).length) {
+    section('Brief compliance', plan.brief_compliance.map(function (c) { return c.section + ': ' + c.status + '. ' + c.how; }));
+  }
+  if (plan.plan_type === 'Run/Walk') {
+    section('Longest continuous run by week', [clean.weeks.map(function (w) {
+      return 'Week ' + w.week + ': ' + (w.longestRun === null ? 'none' : w.longestRun + ' min');
+    }).join(', ')]);
+  }
   section('Answers to your questions', plan.answers_to_questions.map(function (a) { return 'Q: ' + a.question + '\nA: ' + a.answer; }));
   section('Assumptions', plan.assumptions);
 
@@ -1710,6 +1915,18 @@ function testValidator() {
     return r;
   };
   var milesWithDay = function (week, day, value) { var r = goodMiles(); r.weeks[week].days[day] = value; return r; };
+  // Run/Walk: three weeks of run/walk, Race on Sunday of week 3
+  var rwCtx = Object.assign({}, ctx, { planType: 'Run/Walk' });
+  var goodRW = function () {
+    var r = good();
+    r.weeks[0].days = ['Rest', 'Easy 5x2min walk 2min', 'Rest', 'Strength 30min', 'Easy 5x2min walk 2min', 'Rest', 'Rest'];
+    r.weeks[1].days = ['Rest', 'Easy 4x4min walk 1min', 'Rest', 'Strength 30min', 'Easy 2x10min walk 2min', 'Rest', 'Rest'];
+    r.weeks[2].days = ['Rest', 'Easy 2x12min walk 3min', 'Rest', 'Strength 30min', 'Rest', 'Rest', 'Race 5km'];
+    return r;
+  };
+  var rwWithDay = function (week, day, value) { var r = goodRW(); r.weeks[week].days[day] = value; return r; };
+  var complianceCtx = Object.assign({}, ctx, { coachSections: ['Firm rules'] });
+  var withCompliance = function (status) { var r = good(); r.plan.brief_compliance = [{ section: 'Firm rules', status: status, how: 'Four runs a week throughout.' }]; return r; };
   // A B race on Sunday of week 2, with its b_races entry
   var withBRace = function (patch) {
     var r = withDay(1, 6, 'BRace 10km');
@@ -1773,7 +1990,24 @@ function testValidator() {
     ['Race on the wrong day', good(), 'Race must be on race day, Friday', Object.assign({}, ctx, { raceDay: 4 })],
     ['No Race in the last week', withDay(2, 6, 'Rest'), 'The last week needs Race on race day', Object.assign({}, ctx, { raceDay: 6 })],
     ['Health word "joints" in a key point', (function () { var r = good(); r.athlete_summary.key_points.push('Listen to your joints.'); return r; })(), 'health word "joints"'],
-    ['"Welcome back" is not a health word', (function () { var r = good(); r.athlete_summary.intro = 'Welcome back to running.'; return r; })(), null]
+    ['"Welcome back" is not a health word', (function () { var r = good(); r.athlete_summary.intro = 'Welcome back to running.'; return r; })(), null],
+    // v6: run/walk, plan types, brief compliance
+    ['Run/Walk reply', goodRW(), null, rwCtx],
+    ['Half-minute walk', rwWithDay(0, 1, 'Easy 8x1min walk 1.5min'), null, rwCtx],
+    ['Interval in a Run/Walk plan', rwWithDay(1, 1, 'Interval 6x400m'), 'is not used in a Run/Walk plan', rwCtx],
+    ['Long in a Run/Walk plan', rwWithDay(1, 4, 'Long 30min'), 'is not used in a Run/Walk plan', rwCtx],
+    ['Two run days in a row', rwWithDay(0, 2, 'Easy 4x3min walk 1min'), 'are both run days', rwCtx],
+    ['Sunday to Monday run days', (function () { var r = goodRW(); r.weeks[0].days[6] = 'Easy 20min'; r.weeks[1].days[0] = 'Easy 20min'; return r; })(), 'are both run days', rwCtx],
+    ['Four run days', (function () { var r = goodRW(); r.weeks[1].days = ['Easy 10min', 'Rest', 'Easy 10min', 'Rest', 'Easy 10min', 'Rest', 'Easy 10min']; return r; })(), 'allows at most 3', rwCtx],
+    ['Walk of a quarter minute', rwWithDay(0, 1, 'Easy 5x2min walk 0.25min'), 'whole or half minutes', rwCtx],
+    ['Walk on a Tempo', withDay(0, 3, 'Tempo 3x10min walk 1min'), 'only Easy or Long runs can have walk breaks'],
+    ['Walk without repeats', withDay(0, 1, 'Easy 20min walk 1min'), 'a walk break needs repeated runs'],
+    ['Foundation: quality in week 1', good(), 'none before week 4', Object.assign({}, ctx, { planType: 'Foundation' })],
+    ['Development: quality on consecutive days', withDay(1, 4, 'Tempo 20min'), 'are both Tempo or Interval', Object.assign({}, ctx, { planType: 'Development' })],
+    ['Compliance missing', good(), 'no entry for "Firm rules"', complianceCtx],
+    ['Compliance followed', withCompliance('followed'), null, complianceCtx],
+    ['Departed but not in departures', withCompliance('departed'), 'not listed under departures', complianceCtx],
+    ['Followed but in departures', (function () { var r = withCompliance('followed'); r.plan.departures = [{ section: 'Firm rules', what: 'x', why: 'y' }]; return r; })(), 'listed under departures', complianceCtx]
   ];
 
   var passed = 0;
