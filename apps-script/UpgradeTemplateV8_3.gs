@@ -9,6 +9,9 @@
  * 4. An athlete sheet made before v8.3 (optional): paste its link or ID into V83_ATHLETE_SHEET below,
  *    Save, choose `upgradeAthleteSheetToV8_3` and Run. Repeat for each sheet you want upgraded.
  *    If it stops on "not the expected formula", run `checkAthleteSheetV8_3` (read-only) and send the log.
+ *    Repair: if weeks were cut and pasted out of place on the Plan tab, run the template upgrade first, then
+ *    `repairAthleteSheetV8_3`. It moves shifted weeks back, rewrites the Plan and Athlete view week formulas
+ *    from the template, and applies the rest of v8.3. Your sessions, phases, notes and Locked are kept.
  * 5. Delete the UpgradeTemplateV8_3 file. No redeploy is needed.
  *
  * WHAT IT DOES (to the template or the one athlete sheet)
@@ -45,7 +48,25 @@ function upgradeAthleteSheetToV8_3() {
   upgradeV83_(match[1], 'Athlete sheet');
 }
 
-function upgradeV83_(id, what) {
+/**
+ * Repair and upgrade the athlete sheet in V83_ATHLETE_SHEET from the (already v8.3) template:
+ * weeks moved two columns left by a cut and paste are moved back, every formula in the Plan tab's
+ * week rows (10 to 33) and the Athlete view's week rows (15 to 38) is rewritten from the template,
+ * then the Lists, Brief and ReadMe parts of v8.3 are applied. Typed entries are never cleared.
+ */
+function repairAthleteSheetV8_3() {
+  var text = String(V83_ATHLETE_SHEET || '').trim();
+  var match = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(text) || /^([a-zA-Z0-9_-]{20,})$/.exec(text);
+  if (!match) throw new Error('Paste the athlete sheet link or ID into V83_ATHLETE_SHEET at the top of this file, Save, then run again.');
+  var templateId = PropertiesService.getScriptProperties().getProperty('TEMPLATE_ID');
+  if (!templateId) throw new Error('No TEMPLATE_ID Script Property. Run this in the Plan Intake project.');
+  var template = SpreadsheetApp.openById(templateId);
+  var tBrief = template.getSheetByName('Brief');
+  if (!tBrief || !rowWithLabel_(tBrief, 'Plan type')) throw new Error('Run upgradeTemplateToV8_3 on the template first. Nothing changed.');
+  upgradeV83_(match[1], 'Athlete sheet', template);
+}
+
+function upgradeV83_(id, what, template) {
   var file = DriveApp.getFileById(id);
   var ss = SpreadsheetApp.openById(id);
   var plan = ss.getSheetByName('Plan');
@@ -61,9 +82,11 @@ function upgradeV83_(id, what) {
   var settingsRow = rowWithLabel_(brief, 'Setting');
   var listCell = planTypeListCell_(lists);
 
+  var repair = template ? repairPlan_(ss, template, warmRow) : null;
+
   var range = plan.getRange(V83_FIRST_ROW, V83_FIRST_COL, V83_ROWS, V83_COLS);
   var shownAll = range.getDisplayValues();
-  var updated = range.getFormulas().map(function (row, i) {
+  var updated = repair ? null : range.getFormulas().map(function (row, i) {
     return row.map(function (formula, j) {
       var ref = V83_DAY_COLUMNS[j % 10] + (V83_FIRST_ROW + i);
       var plain = 'TRIM(' + ref + ')';
@@ -80,8 +103,9 @@ function upgradeV83_(id, what) {
     ? file.makeCopy(file.getName() + ' (backup before v8.3)', parents.next())
     : file.makeCopy(file.getName() + ' (backup before v8.3)');
 
-  // Plan tab: totals ignore the walk part of a run/walk day
-  range.setFormulas(updated);
+  // Plan tab: totals ignore the walk part of a run/walk day (a repair takes the template's formulas instead)
+  if (repair) repair.apply();
+  else range.setFormulas(updated);
 
   // Lists tab: the Plan type column
   lists.getRange(listCell.row, listCell.col).setValue('Plan type').setFontWeight('bold');
@@ -116,7 +140,100 @@ function upgradeV83_(id, what) {
   SpreadsheetApp.flush();
   Logger.log(what + ' patched to v8.3: Plan totals read run/walk days, Lists!' + v83Column_(listCell.col) + listCell.row +
     ' Plan type, Brief "Plan type" in row ' + typeRow + '.');
+  if (repair) Logger.log(repair.summary());
   Logger.log('Backup: ' + backup.getName() + ' (' + backup.getUrl() + ')');
+}
+
+/**
+ * Checks a damaged athlete sheet against the template and returns { apply, summary }. Nothing is
+ * changed until apply() runs. Refuses if the Brief or Paces layout or the Plan headings differ from the
+ * template, since the template's formulas would then point at the wrong cells.
+ */
+function repairPlan_(ss, template, warmRow) {
+  var plan = ss.getSheetByName('Plan');
+  var view = ss.getSheetByName('Athlete view');
+  var tPlan = template.getSheetByName('Plan');
+  var tView = template.getSheetByName('Athlete view');
+  if (!view || !tPlan || !tView) throw new Error('The athlete sheet or the template is missing a Plan or Athlete view tab. Nothing changed.');
+
+  sameLabels_(ss.getSheetByName('Brief'), template.getSheetByName('Brief'), warmRow, 'Brief');
+  var tPaces = template.getSheetByName('Paces');
+  if (tPaces) sameLabels_(ss.getSheetByName('Paces'), tPaces, tPaces.getLastRow(), 'Paces');
+  var heads = plan.getRange(9, 1, 1, 23).getDisplayValues()[0].join('|');
+  if (heads !== tPlan.getRange(9, 1, 1, 23).getDisplayValues()[0].join('|')) {
+    throw new Error('The Plan tab headings (row 9) differ from the template. Nothing changed.');
+  }
+
+  // Weeks moved two columns left: column A holds a phase and column C does not
+  var phases = listColumn_(ss.getSheetByName('Lists'), 'Phase');
+  var block = plan.getRange(V83_FIRST_ROW, 1, V83_ROWS, 11).getValues();
+  var shifted = [];
+  block.forEach(function (row, i) {
+    if (phases.indexOf(String(row[0]).trim()) !== -1 && phases.indexOf(String(row[2]).trim()) === -1) shifted.push(i);
+  });
+  var count = { plan: 0, view: 0 };
+
+  return {
+    apply: function () {
+      shifted.forEach(function (i) {
+        // A:I held phase, microcycle days and Day 1 to Day 7; they belong in C:K
+        plan.getRange(V83_FIRST_ROW + i, 3, 1, 9).setValues([block[i].slice(0, 9)]);
+      });
+      count.plan = copyRowsFrom_(tPlan, plan, V83_FIRST_ROW, V83_ROWS, true);
+      count.view = copyRowsFrom_(tView, view, 15, 24, false);
+    },
+    summary: function () {
+      return 'Repair: ' + (shifted.length ? 'moved back weeks ' + shifted.map(function (i) { return i + 1; }).join(', ') : 'no shifted weeks') +
+        '; ' + count.plan + ' Plan and ' + count.view + ' Athlete view formulas rewritten from the template.';
+    }
+  };
+}
+
+/** Column A text of the two sheets must match from row 1 to lastRow. */
+function sameLabels_(sheet, tSheet, lastRow, name) {
+  if (!sheet || !tSheet) throw new Error('The ' + name + ' tab is missing. Nothing changed.');
+  var a = sheet.getRange(1, 1, lastRow, 1).getDisplayValues().join('|');
+  var b = tSheet.getRange(1, 1, lastRow, 1).getDisplayValues().join('|');
+  if (a !== b) throw new Error('The ' + name + ' tab layout differs from the template, so its formulas cannot be copied safely. Nothing changed.');
+}
+
+/** The values under a Lists header. */
+function listColumn_(lists, header) {
+  var values = lists.getDataRange().getDisplayValues();
+  for (var r = 0; r < values.length; r++) {
+    var c = values[r].indexOf(header);
+    if (c === -1) continue;
+    var out = [];
+    for (var i = r + 1; i < values.length && String(values[i][c]).trim() !== ''; i++) out.push(String(values[i][c]).trim());
+    return out;
+  }
+  throw new Error('The Lists tab has no "' + header + '" column. Nothing changed.');
+}
+
+/**
+ * Every formula cell in the template's rows is written to the same cell of the athlete sheet, in runs of
+ * neighbouring cells. Cells with no formula in the template are left alone, except Plan column A (week
+ * numbers), which takes the template's value. Returns the number of formulas written.
+ */
+function copyRowsFrom_(from, to, firstRow, rows, weekNumbers) {
+  var width = from.getLastColumn();
+  var src = from.getRange(firstRow, 1, rows, width);
+  var formulas = src.getFormulas();
+  var values = src.getValues();
+  var written = 0;
+  formulas.forEach(function (row, i) {
+    var r = firstRow + i;
+    if (weekNumbers && !row[0]) to.getRange(r, 1).setValue(values[i][0]);
+    var j = 0;
+    while (j < width) {
+      if (!row[j]) { j++; continue; }
+      var start = j;
+      while (j < width && row[j]) j++;
+      to.getRange(r, start + 1, 1, j - start).setFormulas([row.slice(start, j)]);
+      written += j - start;
+    }
+  });
+  return written;
 }
 
 /**
