@@ -146,8 +146,9 @@ function upgradeV83_(id, what, template) {
 
 /**
  * Checks a damaged athlete sheet against the template and returns { apply, summary }. Nothing is
- * changed until apply() runs. Refuses if the Brief or Paces layout or the Plan headings differ from the
- * template, since the template's formulas would then point at the wrong cells.
+ * changed until apply() runs. Brief references in the copied formulas are moved to the athlete sheet's
+ * row with the same label (an older sheet can sit a row higher). Refuses if a referenced Brief row has no
+ * match, if the Paces layout or the Plan headings differ, or if a formula refers to the Athlete tab.
  */
 function repairPlan_(ss, template, warmRow) {
   var plan = ss.getSheetByName('Plan');
@@ -156,7 +157,7 @@ function repairPlan_(ss, template, warmRow) {
   var tView = template.getSheetByName('Athlete view');
   if (!view || !tPlan || !tView) throw new Error('The athlete sheet or the template is missing a Plan or Athlete view tab. Nothing changed.');
 
-  sameLabels_(ss.getSheetByName('Brief'), template.getSheetByName('Brief'), warmRow, 'Brief');
+  var briefRows = labelRowMap_(template.getSheetByName('Brief'), ss.getSheetByName('Brief'));
   var tPaces = template.getSheetByName('Paces');
   if (tPaces) sameLabels_(ss.getSheetByName('Paces'), tPaces, tPaces.getLastRow(), 'Paces');
   var heads = plan.getRange(9, 1, 1, 23).getDisplayValues()[0].join('|');
@@ -171,7 +172,10 @@ function repairPlan_(ss, template, warmRow) {
   block.forEach(function (row, i) {
     if (phases.indexOf(String(row[0]).trim()) !== -1 && phases.indexOf(String(row[2]).trim()) === -1) shifted.push(i);
   });
-  var count = { plan: 0, view: 0 };
+  // Prepare every formula now, so a reference that cannot be moved stops the repair before anything changes
+  var planRows = prepareRows_(tPlan, V83_FIRST_ROW, V83_ROWS, briefRows, true);
+  var viewRows = prepareRows_(tView, 15, 24, briefRows, false);
+  var moved = briefRows.moved;
 
   return {
     apply: function () {
@@ -179,14 +183,86 @@ function repairPlan_(ss, template, warmRow) {
         // A:I held phase, microcycle days and Day 1 to Day 7; they belong in C:K
         plan.getRange(V83_FIRST_ROW + i, 3, 1, 9).setValues([block[i].slice(0, 9)]);
       });
-      count.plan = copyRowsFrom_(tPlan, plan, V83_FIRST_ROW, V83_ROWS, true);
-      count.view = copyRowsFrom_(tView, view, 15, 24, false);
+      writeRows_(plan, planRows);
+      writeRows_(view, viewRows);
     },
     summary: function () {
       return 'Repair: ' + (shifted.length ? 'moved back weeks ' + shifted.map(function (i) { return i + 1; }).join(', ') : 'no shifted weeks') +
-        '; ' + count.plan + ' Plan and ' + count.view + ' Athlete view formulas rewritten from the template.';
+        '; ' + planRows.count + ' Plan and ' + viewRows.count + ' Athlete view formulas rewritten from the template' +
+        (moved.length ? '; Brief references moved to this sheet\'s rows (' + moved.join(', ') + ')' : '') + '.';
     }
   };
+}
+
+/**
+ * Template Brief row number -> athlete Brief row number, matched on the column A label. map(row) throws
+ * if a labelled template row has no match; rows without a label keep their number only if the layouts
+ * agree up to that row.
+ */
+function labelRowMap_(tBrief, brief) {
+  if (!tBrief || !brief) throw new Error('The Brief tab is missing. Nothing changed.');
+  var t = tBrief.getRange(1, 1, tBrief.getLastRow(), 1).getDisplayValues().map(function (r) { return String(r[0]).trim(); });
+  var a = brief.getRange(1, 1, brief.getLastRow(), 1).getDisplayValues().map(function (r) { return String(r[0]).trim(); });
+  var moved = [];
+  var map = function (row) {
+    var label = t[row - 1];
+    var target = label ? a.indexOf(label) + 1 : (t.slice(0, row).join('|') === a.slice(0, row).join('|') ? row : 0);
+    if (!target) {
+      throw new Error('A Plan formula reads Brief row ' + row + (label ? ' ("' + label + '")' : '') +
+        ', which this sheet\'s Brief does not have. Nothing changed.');
+    }
+    if (target !== row) {
+      var note = (label || 'row ' + row) + ' ' + row + '->' + target;
+      if (moved.indexOf(note) === -1) moved.push(note);
+    }
+    return target;
+  };
+  map.moved = moved;
+  return map;
+}
+
+/** A template formula with its Brief references moved to the athlete sheet's rows. */
+function moveBriefRefs_(formula, briefRows) {
+  if (/(^|[^A-Za-z_ ])'?Athlete'?!/.test(formula)) {
+    throw new Error('A template formula refers to the Athlete tab, which this repair does not handle. Nothing changed.');
+  }
+  return formula.replace(/(Brief!)(\$?[A-Z]{1,3}\$?)(\d+)(?::(\$?[A-Z]{1,3}\$?)(\d+))?/g, function (all, sheet, c1, r1, c2, r2) {
+    return sheet + c1 + briefRows(Number(r1)) + (c2 ? ':' + c2 + briefRows(Number(r2)) : '');
+  });
+}
+
+/**
+ * The template's formula cells in a block of rows, as runs of neighbouring cells, with Brief references
+ * moved. Plan column A (week numbers) takes the template's value where it is not a formula.
+ */
+function prepareRows_(from, firstRow, rows, briefRows, weekNumbers) {
+  var width = from.getLastColumn();
+  var src = from.getRange(firstRow, 1, rows, width);
+  var formulas = src.getFormulas();
+  var values = src.getValues();
+  var runs = [];
+  var count = 0;
+  formulas.forEach(function (row, i) {
+    var r = firstRow + i;
+    if (weekNumbers && !row[0]) runs.push({ row: r, col: 1, value: values[i][0] });
+    var j = 0;
+    while (j < width) {
+      if (!row[j]) { j++; continue; }
+      var start = j;
+      while (j < width && row[j]) j++;
+      runs.push({ row: r, col: start + 1, formulas: row.slice(start, j).map(function (f) { return moveBriefRefs_(f, briefRows); }) });
+      count += j - start;
+    }
+  });
+  runs.count = count;
+  return runs;
+}
+
+function writeRows_(sheet, runs) {
+  runs.forEach(function (run) {
+    if (run.formulas) sheet.getRange(run.row, run.col, 1, run.formulas.length).setFormulas([run.formulas]);
+    else sheet.getRange(run.row, run.col).setValue(run.value);
+  });
 }
 
 /** Column A text of the two sheets must match from row 1 to lastRow. */
@@ -208,32 +284,6 @@ function listColumn_(lists, header) {
     return out;
   }
   throw new Error('The Lists tab has no "' + header + '" column. Nothing changed.');
-}
-
-/**
- * Every formula cell in the template's rows is written to the same cell of the athlete sheet, in runs of
- * neighbouring cells. Cells with no formula in the template are left alone, except Plan column A (week
- * numbers), which takes the template's value. Returns the number of formulas written.
- */
-function copyRowsFrom_(from, to, firstRow, rows, weekNumbers) {
-  var width = from.getLastColumn();
-  var src = from.getRange(firstRow, 1, rows, width);
-  var formulas = src.getFormulas();
-  var values = src.getValues();
-  var written = 0;
-  formulas.forEach(function (row, i) {
-    var r = firstRow + i;
-    if (weekNumbers && !row[0]) to.getRange(r, 1).setValue(values[i][0]);
-    var j = 0;
-    while (j < width) {
-      if (!row[j]) { j++; continue; }
-      var start = j;
-      while (j < width && row[j]) j++;
-      to.getRange(r, start + 1, 1, j - start).setFormulas([row.slice(start, j)]);
-      written += j - start;
-    }
-  });
-  return written;
 }
 
 /**
