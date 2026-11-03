@@ -249,7 +249,9 @@ function buildPrompt(input) {
       .split('{{PLAN_TYPE_RULES}}').join(brief.planType
         ? 'Plan type: ' + brief.planType + '. ' + PLAN_TYPES[brief.planType].rules
         : 'No plan type is set. Use the general rules below.')
-      .split('{{RACE_WEEKDAY}}').join(DAY_NAMES[dayIndex_(window.raceDate)]);
+      .split('{{RACE_WEEKDAY}}').join(DAY_NAMES[dayIndex_(window.raceDate)])
+      .split('{{RACE_POSITION}}').join(String(dayIndex_(window.raceDate) + 1))
+      .split('{{WEEK_DATES}}').join(weekDates_(window.planStart, window.weeks));
 
     // The import checks the reply against what this prompt asked for
     PropertiesService.getScriptProperties().setProperty(BUILD_KEY_PREFIX + sheetId, JSON.stringify({
@@ -967,6 +969,17 @@ function expectedWindow_(ss, sheetId) {
 /** Monday = 0 ... Sunday = 6, or null. */
 function dayIndex_(date) {
   return date ? (date.getUTCDay() + 6) % 7 : null;
+}
+
+/** "- Week 1: Mon 2 Nov to Sun 8 Nov" for every week of the plan, so the AI can place dated days. */
+function weekDates_(planStart, weeks) {
+  var lines = [];
+  for (var w = 0; w < weeks; w++) {
+    var mon = new Date(planStart.getTime() + w * 7 * 86400000);
+    var sun = new Date(mon.getTime() + 6 * 86400000);
+    lines.push('  - Week ' + (w + 1) + ': Mon ' + shortDate_(mon) + ' to Sun ' + shortDate_(sun));
+  }
+  return lines.join('\n');
 }
 
 function shortDate_(date) {

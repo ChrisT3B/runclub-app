@@ -112,6 +112,12 @@
     <button id="import" type="button">Validate and import</button>
 
     <div id="import-errors" class="box box--error hidden"></div>
+    <div id="fix-wrap" class="hidden">
+      <label for="fix-text">Fix request for the AI</label>
+      <textarea id="fix-text" readonly></textarea>
+      <button id="copy-fix" type="button" class="secondary">Copy fix request</button>
+      <span id="fix-copied" class="hint hidden">Copied. Paste it to the AI, then paste its new reply above and import again.</span>
+    </div>
     <div id="import-ok" class="box box--ok hidden"></div>
     <div id="import-warnings" class="box box--warn hidden"></div>
   </section>
@@ -198,17 +204,27 @@
       .buildPrompt({ sheet: $('sheet').value });
   });
 
-  $('copy').addEventListener('click', function () {
-    var text = $('prompt').value;
-    var done = function () { show('copied', true); };
+  /** Copies a read-only textarea's text, falling back to selecting it. */
+  function copyBox(id, doneId) {
+    var text = $(id).value;
+    var done = function () { show(doneId, true); };
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, function () { $('prompt').select(); document.execCommand('copy'); done(); });
+      navigator.clipboard.writeText(text).then(done, function () { $(id).select(); document.execCommand('copy'); done(); });
     } else {
-      $('prompt').select();
+      $(id).select();
       document.execCommand('copy');
       done();
     }
-  });
+  }
+
+  $('copy').addEventListener('click', function () { copyBox('prompt', 'copied'); });
+  $('copy-fix').addEventListener('click', function () { copyBox('fix-text', 'fix-copied'); });
+
+  /** The message that sends the checker's errors back to the AI. */
+  function fixRequest(errors) {
+    return 'Your reply could not be imported. Fix these problems, keep everything else the same, and reply again with the whole JSON object in a single code block and nothing else:\n' +
+      errors.map(function (e) { return '- ' + e; }).join('\n');
+  }
 
   /** "1-3, 5, 7-8" from a list of week numbers. */
   function weekList(weeks) {
@@ -314,12 +330,17 @@
   $('import').addEventListener('click', function () {
     var button = $('import');
     busy(button, true, 'Checking...');
-    ['import-errors', 'import-ok', 'import-warnings'].forEach(function (id) { show(id, false); });
+    ['import-errors', 'import-ok', 'import-warnings', 'fix-wrap', 'fix-copied'].forEach(function (id) { show(id, false); });
 
     google.script.run
       .withSuccessHandler(function (res) {
         busy(button, false, 'Validate and import');
-        if (!res.ok) { fillList('import-errors', 'Nothing was written. Fix these and paste again:', res.errors); return; }
+        if (!res.ok) {
+          fillList('import-errors', 'Nothing was written. Fix these and paste again:', res.errors);
+          $('fix-text').value = fixRequest(res.errors);
+          show('fix-wrap', true);
+          return;
+        }
         var s = res.summary;
         var lines = [
           s.weeks + ' weeks written to "' + s.tabs[0] + '" and "' + s.tabs[1] + '".',
