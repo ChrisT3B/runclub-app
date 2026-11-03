@@ -15,6 +15,8 @@
  *      PlanProposalPrompt.html + > HTML, name it PlanProposalPrompt, paste the whole of
  *                              apps-script/PlanProposalPrompt.txt (Apps Script has no .txt files;
  *                              the script reads it back as plain text)
+ *      PlanExplainPrompt.html  + > HTML, name it PlanExplainPrompt, paste the whole of
+ *                              apps-script/PlanExplainPrompt.txt (for "Explain my plan")
  * 3. Project Settings (gear icon):
  *    - Time zone: (GMT+00:00) London
  *    - Script Properties: FOLDER_ID = the athlete sheets folder (the same value as in Plan Intake)
@@ -33,8 +35,10 @@
  * WHAT IT READS AND WRITES
  * ---------------------------------------------------------------------------
  * Reads only: the "AI copy" tab, fixed result cells on the "Paces" tab, the "Lists" tab and the
- * "Brief" tab (the coach's sections and plan settings, template v8 or later). Never the Athlete tab,
- * never the Plan tab. Plan Intake writes a link on each sheet's Brief tab that opens this page with
+ * "Brief" tab (the coach's sections and plan settings, template v8 or later). Never the Athlete tab.
+ * The proposal prompt never reads the Plan tab; "Explain my plan" reads its week, start date, phase,
+ * day and Locked cells (never the notes or coach notes), and writes only U (note for athlete) and W
+ * (rationale) of unlocked weeks, plus the AI rationale and Athlete summary tabs (columns B and C). Plan Intake writes a link on each sheet's Brief tab that opens this page with
  * the sheet already filled in (?sheet=<id>).
  * Writes only: the "AI proposal", "AI rationale" and "Athlete summary" tabs of the athlete sheet,
  * and the "PlanProposal Log" sheet in the athlete folder. In the Athlete summary tab, the coach's
@@ -67,6 +71,8 @@ var VIEW_FIRST_WEEK_ROW = 15;
 var VIEW_LAST_WEEK_ROW = 38;
 var LOG_SHEET_NAME = 'PlanProposal Log';
 var PROMPT_FILE = 'PlanProposalPrompt';
+var EXPLAIN_FILE = 'PlanExplainPrompt';
+var EXPLAIN_KEY_PREFIX = 'explain_';
 var BUILD_KEY_PREFIX = 'build_';
 
 // Labels as they appear in column A of the AI copy tab (the template's Athlete tab labels)
@@ -562,6 +568,243 @@ function readAthleteView_(ss) {
     note: String(v[9][1]).trim(),
     weeks: weeks
   };
+}
+
+// ---------------------------------------------------------------------------
+// Explain my plan (SPEC-PlanProposal-v6.md, section 7): the AI rewrites the notes, rationale and
+// athlete summary to match the coach's edited Plan tab. It never sees or changes the coach notes,
+// and the reply may not contain sessions.
+// ---------------------------------------------------------------------------
+
+/**
+ * Step 3b. input: { sheet }. Builds the explain prompt from the Plan tab (weeks, start dates, phases,
+ * day cells) plus the AI copy, paces and Brief. Returns { ok, prompt, notes, warnings }.
+ */
+function buildExplainPrompt(input) {
+  var template = readExplainTemplate_();
+  var version = promptVersion_(template);
+  var sheetId = '';
+  try {
+    if (!template) throw new UserError_('The Plan Proposal project has no "' + EXPLAIN_FILE + '" file. Add it and redeploy.', 'no_explain_file');
+    sheetId = parseSheetId_(input && input.sheet);
+    var ss = openAthleteSheet_(sheetId);
+    var aiCopy = readAiCopy_(ss);
+    var brief = readBrief_(ss, aiCopy);
+    var window = readWindow_(aiCopy, brief);
+    var paces = readPaces_(ss);
+    var coachPlan = readCoachPlan_(ss);
+
+    var prompt = template
+      .split('{{AI_COPY_TABLE}}').join(aiCopy.lines.join('\n'))
+      .split('{{PACES_BLOCK}}').join(paces.join('\n'))
+      .split('{{RACE_DATE}}').join(formatLongDate_(window.raceDate))
+      .split('{{UNITS}}').join(window.units === 'mile' ? 'miles' : 'km')
+      .split('{{COACH_BRIEF}}').join(brief.text)
+      .split('{{PLAN_TYPE_RULES}}').join(brief.planType
+        ? 'Plan type: ' + brief.planType + '. ' + PLAN_TYPES[brief.planType].rules
+        : 'No plan type is set.')
+      .split('{{PHASES}}').join(phasesText_(coachPlan.phases))
+      .split('{{WEEK_COUNT}}').join(String(coachPlan.weeks.length))
+      .split('{{PLAN_TABLE}}').join(coachPlanTable_(coachPlan));
+
+    PropertiesService.getScriptProperties().setProperty(EXPLAIN_KEY_PREFIX + sheetId, JSON.stringify({
+      weeks: coachPlan.weeks.map(function (w) { return w.week; }),
+      phases: coachPlan.phases,
+      fingerprint: planFingerprint_(coachPlan),
+      version: version,
+      builtAt: new Date().toISOString()
+    }));
+
+    var locked = coachPlan.weeks.filter(function (w) { return w.locked; }).map(function (w) { return w.week; });
+    var notes = ['Weeks to explain: ' + coachPlan.weeks.length + '. Phases: ' + phasesText_(coachPlan.phases) + '.'];
+    if (locked.length) notes.push('Locked weeks keep their notes and rationale: ' + locked.join(', ') + '.');
+    log_(sheetId, 'explain_prompt', version, 'ok');
+    return { ok: true, prompt: prompt, notes: notes, warnings: promptWarnings_(aiCopy.rows, brief.sections) };
+  } catch (err) {
+    return failure_(err, sheetId, 'explain_prompt', version);
+  }
+}
+
+/**
+ * Step 3b import. input: { sheet, reply }. Nothing is written unless every check passes. Writes the
+ * Plan tab's note for athlete (U) and rationale (W) for each unlocked week, and rewrites the AI
+ * rationale and Athlete summary tabs (columns B and C). Never touches sessions or coach notes (V).
+ */
+function importExplanation(input) {
+  var version = promptVersion_(readExplainTemplate_());
+  var sheetId = '';
+  try {
+    sheetId = parseSheetId_(input && input.sheet);
+    var ss = openAthleteSheet_(sheetId);
+    var saved = PropertiesService.getScriptProperties().getProperty(EXPLAIN_KEY_PREFIX + sheetId);
+    if (!saved) throw new UserError_('Build the Explain my plan prompt for this sheet first.', 'no_explain_prompt');
+    var build = JSON.parse(saved);
+    var coachPlan = readCoachPlan_(ss);
+    if (planFingerprint_(coachPlan) !== build.fingerprint) {
+      throw new UserError_('The Plan tab has changed since the prompt was built. Build the prompt again and ask the AI again. Nothing was written.', 'plan_changed');
+    }
+
+    var parsed = parseReply_(input && input.reply);
+    if (parsed.error) {
+      log_(sheetId, 'explain_import', version, 'invalid_json');
+      return { ok: false, errors: [parsed.error] };
+    }
+    var result = validateExplain_(parsed.data, { weeks: build.weeks, phases: build.phases });
+    if (result.errors.length) {
+      log_(sheetId, 'explain_import', version, 'invalid');
+      return { ok: false, errors: result.errors };
+    }
+
+    var plan = ss.getSheetByName(TAB_PLAN);
+    var written = 0;
+    var locked = [];
+    coachPlan.weeks.forEach(function (w, i) {
+      if (w.locked) { locked.push(w.week); return; }
+      var clean = result.clean.weeks[i];
+      plan.getRange(w.row, 21).setNumberFormat('@').setValue(clean.note);      // U: note for athlete
+      plan.getRange(w.row, 23).setNumberFormat('@').setValue(clean.rationale); // W: rationale
+      written++;
+    });
+
+    var stamp = Utilities.formatDate(new Date(), 'Europe/London', 'd MMM yyyy HH:mm');
+    writeRationaleTab_(ss, { plan: result.clean.plan, weeks: [] }, version, stamp);
+    writeSummaryTab_(ss, result.clean.athleteSummary, version, stamp, true);
+    SpreadsheetApp.flush();
+
+    log_(sheetId, 'explain_import', version, 'ok');
+    return {
+      ok: true,
+      summary: { written: written, locked: locked, tabs: [TAB_PLAN, TAB_RATIONALE, TAB_SUMMARY], warnings: pronounWarnings_(parsed.data) }
+    };
+  } catch (err) {
+    return failure_(err, sheetId, 'explain_import', version);
+  }
+}
+
+function readExplainTemplate_() {
+  try {
+    return HtmlService.createHtmlOutputFromFile(EXPLAIN_FILE).getContent();
+  } catch (err) {
+    return '';
+  }
+}
+
+/**
+ * The coach's plan from the Plan tab, rows 10 to 33: week (A), start date (B), phase (C), microcycle
+ * days (D), the day cells (E onwards) and Locked (S). Never the notes or coach notes. Weeks with no
+ * session are left out. Refuses a week whose phase is missing or not on the Lists tab.
+ */
+function readCoachPlan_(ss) {
+  var plan = ss.getSheetByName(TAB_PLAN);
+  if (!plan) throw new UserError_('This sheet has no "' + TAB_PLAN + '" tab.', 'no_plan');
+  checkPlanLayout_(plan);
+  var rows = PLAN_LAST_ROW - PLAN_FIRST_ROW + 1;
+  var cells = plan.getRange(PLAN_FIRST_ROW, 1, rows, 14).getDisplayValues();
+  var locks = plan.getRange(PLAN_FIRST_ROW, 19, rows, 1).getDisplayValues();
+  var allowed = readLists_(ss).phases;
+  var weeks = [];
+  var problems = [];
+  cells.forEach(function (c, i) {
+    var dayCount = [7, 8, 10].indexOf(Number(c[3])) !== -1 ? Number(c[3]) : 7;
+    var days = c.slice(4, 4 + dayCount).map(function (d) { return String(d).trim(); });
+    if (!days.some(function (d) { return d !== ''; })) return;
+    var week = Number(c[0]) || i + 1;
+    var phase = String(c[2]).trim();
+    if (allowed.indexOf(phase) === -1) {
+      problems.push('Plan week ' + week + (phase ? ' has the phase "' + clip_(phase) + '", which is not on the Lists tab.' : ' has no phase.'));
+    }
+    weeks.push({ week: week, row: PLAN_FIRST_ROW + i, start: String(c[1]).trim(), phase: phase, days: days,
+      locked: /^yes$/i.test(String(locks[i][0]).trim()) });
+  });
+  if (!weeks.length) problems.push('The Plan tab has no sessions yet. Accept a proposal or write your plan first.');
+  if (problems.length) throw new UserError_(problems.join(' '), 'plan_incomplete', problems);
+
+  // Consecutive weeks with the same phase make one phase, for example Base 1-3
+  var groups = [];
+  weeks.forEach(function (w) {
+    var last = groups[groups.length - 1];
+    if (last && last.name === w.phase && last.to === w.week - 1) last.to = w.week;
+    else groups.push({ name: w.phase, from: w.week, to: w.week });
+  });
+  return {
+    weeks: weeks,
+    phases: groups.map(function (g) { return { name: g.name, weeks: g.from === g.to ? String(g.from) : g.from + '-' + g.to }; })
+  };
+}
+
+function phasesText_(phases) {
+  return phases.map(function (p) { return p.name + ' ' + p.weeks; }).join(', ');
+}
+
+/** One line per week: "Week 1 (starts 2 Nov), Base: Mon Rest | Tue Strength 45min | ...". An empty day is Rest. */
+function coachPlanTable_(coachPlan) {
+  return coachPlan.weeks.map(function (w) {
+    var labels = w.days.length === 7 ? DAY_SHORT : w.days.map(function (d, j) { return 'Day ' + (j + 1); });
+    return 'Week ' + w.week + (w.start ? ' (starts ' + w.start + ')' : '') + ', ' + w.phase + ': ' +
+      w.days.map(function (d, j) { return labels[j] + ' ' + (d || 'Rest'); }).join(' | ');
+  }).join('\n');
+}
+
+/** A short fingerprint of the weeks, phases and sessions, so the import can tell if the Plan tab changed. */
+function planFingerprint_(coachPlan) {
+  var text = JSON.stringify(coachPlan.weeks.map(function (w) { return [w.week, w.phase, w.days]; }));
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8)).slice(0, 16);
+}
+
+/**
+ * Checks an Explain my plan reply. ctx: { weeks: [week numbers], phases: [{ name, weeks }] }.
+ * Returns { errors, clean } in the shape writeRationaleTab_ and writeSummaryTab_ take.
+ */
+function validateExplain_(data, ctx) {
+  var errors = [];
+  var err = function (message) { errors.push(message); };
+  if (!isObject_(data)) return { errors: ['The reply must be one JSON object with "plan", "athlete_summary" and "weeks".'] };
+  if (!isObject_(data.plan)) err('"plan" is missing or not an object.');
+  if (!Array.isArray(data.weeks)) err('"weeks" is missing or not a list.');
+  if (errors.length) return { errors: errors };
+
+  var p = data.plan;
+  var plan = {
+    explained: true,
+    departures: [], choices: [], answers_to_questions: [], b_races: [], brief_compliance: [], plan_type: '',
+    follows_brief: checkText_(err, 'plan follows_brief', p.follows_brief, WORD_LIMITS.follows_brief, true),
+    goal_view: '',
+    goal_view_reason: checkText_(err, 'plan goal_view_reason', p.goal_view_reason, WORD_LIMITS.goal_view_reason, true),
+    phases: [],
+    assumptions: checkList_(err, 'plan assumptions', p.assumptions === undefined ? [] : p.assumptions)
+  };
+  if (GOAL_VIEWS.indexOf(p.goal_view) === -1) err('plan goal_view must be one of: ' + GOAL_VIEWS.join(', ') + '.');
+  else plan.goal_view = p.goal_view;
+
+  var expected = phasesText_(ctx.phases);
+  plan.phases = checkObjects_(err, 'plan phases', p.phases, function (o, where) {
+    return {
+      name: String(o.name || '').trim(),
+      weeks: String(o.weeks || '').trim(),
+      rationale: checkText_(err, where + ' rationale', o.rationale, WORD_LIMITS.phase_rationale, true)
+    };
+  });
+  if (phasesText_(plan.phases) !== expected) err('plan phases must be exactly: ' + expected + ' (the phases in the Plan tab).');
+
+  var weeks = [];
+  if (data.weeks.length !== ctx.weeks.length) {
+    err('The reply has ' + data.weeks.length + ' weeks but the Plan tab has ' + ctx.weeks.length + '.');
+  }
+  data.weeks.forEach(function (w, i) {
+    var label = 'Week entry ' + (i + 1);
+    if (!isObject_(w)) { err(label + ' must be an object.'); return; }
+    if (w.days !== undefined || w.sessions !== undefined) {
+      err(label + ' contains sessions. Explain my plan never changes sessions: leave "days" out.');
+    }
+    if (w.week !== ctx.weeks[i]) err(label + ': "week" is ' + clip_(w.week) + ' but should be ' + ctx.weeks[i] + ' (the Plan tab\'s weeks, in order).');
+    var note = checkText_(err, label + ' note_for_athlete', w.note_for_athlete, WORD_LIMITS.note_for_athlete, true);
+    var hit = HEALTH_PATTERN.exec(String(w.note_for_athlete || ''));
+    if (hit) err(label + ' note_for_athlete contains the health word "' + hit[1] + '". Edit it and paste again.');
+    weeks.push({ week: w.week, note: note, rationale: checkText_(err, label + ' rationale', w.rationale, WORD_LIMITS.rationale, true) });
+  });
+
+  var athleteSummary = checkAthleteSummary_(err, data.athlete_summary, plan.phases);
+  return { errors: errors, clean: { plan: plan, weeks: weeks, athleteSummary: athleteSummary } };
 }
 
 /** Column C of the Athlete summary tab, by section. Refuses plans imported before prompt v4. */
@@ -1446,47 +1689,54 @@ function validateReply_(data, ctx) {
   }
 
   // ---- athlete summary (shown to the runner after the coach edits it) ----
-  var athleteSummary = null;
-  var a = data.athlete_summary;
-  if (!isObject_(a)) {
-    err('"athlete_summary" is missing or not an object. Build the prompt again with this tool (prompt v4 or later) and ask the AI again.');
-  } else {
-    var healthCheck = function (where, text) {
-      var hit = HEALTH_PATTERN.exec(String(text || ''));
-      if (hit) err(where + ' contains the health word "' + hit[1] + '". Edit it and paste again.');
-    };
-    athleteSummary = {
-      intro: checkText_(err, 'athlete_summary intro', a.intro, WORD_LIMITS.summary_intro, true),
-      goal: checkText_(err, 'athlete_summary goal', a.goal, WORD_LIMITS.summary_goal, true),
-      phases: checkObjects_(err, 'athlete_summary phases', a.phases, function (o, where) {
-        healthCheck(where, o.what_it_is_for);
-        var match = plan.phases.some(function (ph) { return ph.name === o.name && ph.weeks === String(o.weeks || '').trim(); });
-        if (!match) err(where + ': "' + clip_(o.name) + '" weeks ' + clip_(o.weeks) + ' does not match a phase in "plan".');
-        return {
-          name: guard_(String(o.name || '')),
-          weeks: checkText_(err, where + ' weeks', o.weeks, null, true),
-          what: checkText_(err, where + ' what_it_is_for', o.what_it_is_for, WORD_LIMITS.summary_phase, true)
-        };
-      }),
-      paces: checkText_(err, 'athlete_summary paces', a.paces, WORD_LIMITS.summary_paces, true),
-      keyPoints: checkList_(err, 'athlete_summary key_points', a.key_points)
-    };
-    healthCheck('athlete_summary intro', a.intro);
-    healthCheck('athlete_summary goal', a.goal);
-    healthCheck('athlete_summary paces', a.paces);
-    if (Array.isArray(a.key_points)) {
-      if (a.key_points.length > MAX_KEY_POINTS) err('athlete_summary key_points has ' + a.key_points.length + ' items. The most allowed is ' + MAX_KEY_POINTS + '.');
-      a.key_points.forEach(function (k, i) {
-        var where = 'athlete_summary key_points item ' + (i + 1);
-        healthCheck(where, k);
-        var words = String(k || '').trim().split(/\s+/).filter(Boolean).length;
-        if (words > WORD_LIMITS.summary_point) err(where + ' has ' + words + ' words. The limit is ' + WORD_LIMITS.summary_point + '.');
-      });
-    }
-    if (athleteSummary.phases.length === 0) err('athlete_summary phases is empty.');
-  }
+  var athleteSummary = checkAthleteSummary_(err, data.athlete_summary, plan.phases);
 
   return { errors: errors, clean: { plan: plan, weeks: weeks, athleteSummary: athleteSummary } };
+}
+
+/**
+ * The athlete_summary block (prompt v4 and later, and Explain my plan). Its phases must match planPhases
+ * by name and weeks. Returns the clean summary, or null if it is missing.
+ */
+function checkAthleteSummary_(err, a, planPhases) {
+  if (!isObject_(a)) {
+    err('"athlete_summary" is missing or not an object. Build the prompt again with this tool (prompt v4 or later) and ask the AI again.');
+    return null;
+  }
+  var healthCheck = function (where, text) {
+    var hit = HEALTH_PATTERN.exec(String(text || ''));
+    if (hit) err(where + ' contains the health word "' + hit[1] + '". Edit it and paste again.');
+  };
+  var athleteSummary = {
+    intro: checkText_(err, 'athlete_summary intro', a.intro, WORD_LIMITS.summary_intro, true),
+    goal: checkText_(err, 'athlete_summary goal', a.goal, WORD_LIMITS.summary_goal, true),
+    phases: checkObjects_(err, 'athlete_summary phases', a.phases, function (o, where) {
+      healthCheck(where, o.what_it_is_for);
+      var match = planPhases.some(function (ph) { return ph.name === o.name && ph.weeks === String(o.weeks || '').trim(); });
+      if (!match) err(where + ': "' + clip_(o.name) + '" weeks ' + clip_(o.weeks) + ' does not match a phase in "plan".');
+      return {
+        name: guard_(String(o.name || '')),
+        weeks: checkText_(err, where + ' weeks', o.weeks, null, true),
+        what: checkText_(err, where + ' what_it_is_for', o.what_it_is_for, WORD_LIMITS.summary_phase, true)
+      };
+    }),
+    paces: checkText_(err, 'athlete_summary paces', a.paces, WORD_LIMITS.summary_paces, true),
+    keyPoints: checkList_(err, 'athlete_summary key_points', a.key_points)
+  };
+  healthCheck('athlete_summary intro', a.intro);
+  healthCheck('athlete_summary goal', a.goal);
+  healthCheck('athlete_summary paces', a.paces);
+  if (Array.isArray(a.key_points)) {
+    if (a.key_points.length > MAX_KEY_POINTS) err('athlete_summary key_points has ' + a.key_points.length + ' items. The most allowed is ' + MAX_KEY_POINTS + '.');
+    a.key_points.forEach(function (k, i) {
+      var where = 'athlete_summary key_points item ' + (i + 1);
+      healthCheck(where, k);
+      var words = String(k || '').trim().split(/\s+/).filter(Boolean).length;
+      if (words > WORD_LIMITS.summary_point) err(where + ' has ' + words + ' words. The limit is ' + WORD_LIMITS.summary_point + '.');
+    });
+  }
+  if (athleteSummary.phases.length === 0) err('athlete_summary phases is empty.');
+  return athleteSummary;
 }
 
 /** One day string: token, then a quantity (or Rest alone). */
@@ -1709,7 +1959,9 @@ function writeRationaleTab_(ss, clean, version, stamp) {
     ['AI rationale', ''],
     ['Prompt version', version],
     ['Imported', stamp],
-    ['', 'Read the departures first: they are where the AI did something different from your brief.']
+    ['', plan.explained
+      ? 'Rewritten by Explain my plan from your Plan tab. It explains your plan, so there are no departures or choices.'
+      : 'Read the departures first: they are where the AI did something different from your brief.']
   ];
   var section = function (title, items) {
     rows.push(['', '']);
@@ -1721,12 +1973,14 @@ function writeRationaleTab_(ss, clean, version, stamp) {
   };
 
   var view = plan.goal_view.replace('_', ' ');
-  section('Departures from your brief', plan.departures.map(function (d) { return d.section + ': ' + d.what + ' Why: ' + d.why; }));
-  section('What the AI chose', plan.choices.map(function (c) { return c.section + ': ' + c.choice + ' Reason: ' + c.reason; }));
+  if (!plan.explained) {
+    section('Departures from your brief', plan.departures.map(function (d) { return d.section + ': ' + d.what + ' Why: ' + d.why; }));
+    section('What the AI chose', plan.choices.map(function (c) { return c.section + ': ' + c.choice + ' Reason: ' + c.reason; }));
+  }
   section('How the plan follows your brief', [plan.follows_brief]);
   section('Goal view', [view.charAt(0).toUpperCase() + view.slice(1) + '. ' + plan.goal_view_reason]);
   section('Phases', plan.phases.map(function (ph) { return ph.name + ' (weeks ' + ph.weeks + '): ' + ph.rationale; }));
-  section('B races', (plan.b_races || []).map(function (b) {
+  if (!plan.explained) section('B races', (plan.b_races || []).map(function (b) {
     return 'Week ' + b.week + ' ' + b.day + ', ' + b.distance + ': ' + b.approach + ', target ' + b.target + '. ' + b.reason;
   }));
   if (plan.plan_type) section('Plan type', [plan.plan_type]);
@@ -1738,7 +1992,7 @@ function writeRationaleTab_(ss, clean, version, stamp) {
       return 'Week ' + w.week + ': ' + (w.longestRun === null ? 'none' : w.longestRun + ' min');
     }).join(', ')]);
   }
-  section('Answers to your questions', plan.answers_to_questions.map(function (a) { return 'Q: ' + a.question + '\nA: ' + a.answer; }));
+  if (!plan.explained) section('Answers to your questions', plan.answers_to_questions.map(function (a) { return 'Q: ' + a.question + '\nA: ' + a.answer; }));
   section('Assumptions', plan.assumptions);
 
   var range = sheet.getRange(1, 1, rows.length, 2);
@@ -1756,10 +2010,10 @@ function writeRationaleTab_(ss, clean, version, stamp) {
  * Column C is kept wherever it already has text, so re-importing never overwrites the coach's edits.
  * Returns how many rows kept the coach's existing words.
  */
-function writeSummaryTab_(ss, summary, version, stamp) {
+function writeSummaryTab_(ss, summary, version, stamp, overwrite) {
   var existing = {};
   var sheet = ss.getSheetByName(TAB_SUMMARY);
-  if (sheet) {
+  if (sheet && !overwrite) {
     sheet.getDataRange().getValues().forEach(function (row) {
       var label = String(row[0] || '').trim();
       if (SUMMARY_ROWS.indexOf(label) !== -1 && String(row[2] || '').trim() !== '') existing[label] = String(row[2]);
@@ -1787,7 +2041,9 @@ function writeSummaryTab_(ss, summary, version, stamp) {
     ['Athlete summary', '', ''],
     ['Prompt version', version, ''],
     ['Imported', stamp, ''],
-    ['', 'Column C is what the athlete sees. Edit it before publishing. Re-importing refreshes column B only; column C keeps your words.', ''],
+    ['', overwrite
+      ? 'Rewritten by Explain my plan: columns B and C both hold the new text. Column C is what the athlete sees; edit it before publishing.'
+      : 'Column C is what the athlete sees. Edit it before publishing. Re-importing refreshes column B only; column C keeps your words.', ''],
     ['Section', 'AI draft', 'Final (shown to the athlete)']
   ];
   var all = top.concat(rows);
@@ -2032,6 +2288,34 @@ function testValidator() {
     var ok = c[2] === null ? errors.length === 0 : errors.some(function (e) { return e.indexOf(c[2]) !== -1; });
     if (ok) passed++;
     lines.push((ok ? 'PASS  ' : 'FAIL  ') + c[0] + (ok ? '' : '  -> ' + (errors.join(' | ') || 'no errors')));
+  });
+
+  // Explain my plan replies
+  var explainCtx = { weeks: [1, 2, 3], phases: [{ name: 'Build', weeks: '1-2' }, { name: 'Race', weeks: '3' }] };
+  var goodExplain = function () {
+    return {
+      plan: {
+        follows_brief: 'Run/walk throughout as the firm rules ask.', goal_view: 'achievable', goal_view_reason: 'The baseline supports it.',
+        phases: [{ name: 'Build', weeks: '1-2', rationale: 'Builds running time.' }, { name: 'Race', weeks: '3', rationale: 'Race week.' }],
+        assumptions: []
+      },
+      athlete_summary: good().athlete_summary,
+      weeks: [1, 2, 3].map(function (n) { return { week: n, note_for_athlete: 'A steady week.', rationale: 'Longest continuous run ' + (n * 2) + ' min.' }; })
+    };
+  };
+  [
+    ['Explain: good reply', goodExplain(), null],
+    ['Explain: sessions in the reply', (function () { var r = goodExplain(); r.weeks[0].days = ['Rest']; return r; })(), 'contains sessions'],
+    ['Explain: phases differ from the Plan tab', (function () { var r = goodExplain(); r.plan.phases[0].weeks = '1-3'; return r; })(), 'must be exactly: Build 1-2, Race 3'],
+    ['Explain: week numbers out of step', (function () { var r = goodExplain(); r.weeks[1].week = 4; return r; })(), 'should be 2'],
+    ['Explain: health word in a note', (function () { var r = goodExplain(); r.weeks[2].note_for_athlete = 'Rest the knee.'; return r; })(), 'health word "knee"'],
+    ['Explain: summary phase not in the plan', (function () { var r = goodExplain(); r.athlete_summary.phases[1].weeks = '4'; return r; })(), 'does not match a phase']
+  ].forEach(function (c) {
+    var errs = validateExplain_(parseReply_(JSON.stringify(c[1])).data, explainCtx).errors;
+    var ok = c[2] === null ? errs.length === 0 : errs.some(function (e) { return e.indexOf(c[2]) !== -1; });
+    cases.push(c);
+    if (ok) passed++;
+    lines.push((ok ? 'PASS  ' : 'FAIL  ') + c[0] + (ok ? '' : '  -> ' + (errs.join(' | ') || 'no errors')));
   });
 
   var guarded = validateReply_(parseReply_(JSON.stringify(cases[3][1])).data, ctx).clean.weeks[0].rationale;

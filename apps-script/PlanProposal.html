@@ -138,6 +138,38 @@
   </section>
 
   <section>
+    <h2>3b. Explain my plan</h2>
+    <p class="hint">After you have edited the sessions in the Plan tab. The AI rewrites the notes for the athlete, the rationale and the Athlete summary to match your plan. It never sees your coach notes and cannot change sessions. Locked weeks keep their notes. The Athlete summary's column C is overwritten.</p>
+
+    <button id="explain-build" type="button">Build explain prompt</button>
+
+    <div id="explain-errors" class="box box--error hidden"></div>
+    <div id="explain-warnings" class="box box--warn hidden"></div>
+    <div id="explain-info" class="box box--info hidden"></div>
+
+    <div id="explain-wrap" class="hidden">
+      <label for="explain-prompt">Explain prompt (read it before copying)</label>
+      <textarea id="explain-prompt" class="big" readonly></textarea>
+      <button id="explain-copy" type="button" class="secondary">Copy prompt</button>
+      <span id="explain-copied" class="hint hidden">Copied.</span>
+
+      <label for="explain-reply">AI reply</label>
+      <textarea id="explain-reply" class="big"></textarea>
+      <button id="explain-import" type="button">Validate and write</button>
+
+      <div id="explain-import-errors" class="box box--error hidden"></div>
+      <div id="explain-fix-wrap" class="hidden">
+        <label for="explain-fix-text">Fix request for the AI</label>
+        <textarea id="explain-fix-text" readonly></textarea>
+        <button id="explain-copy-fix" type="button" class="secondary">Copy fix request</button>
+        <span id="explain-fix-copied" class="hint hidden">Copied. Paste it to the AI, then paste its new reply above and write again.</span>
+      </div>
+      <div id="explain-ok" class="box box--ok hidden"></div>
+      <div id="explain-import-warnings" class="box box--warn hidden"></div>
+    </div>
+  </section>
+
+  <section>
     <h2>4. Publish the athlete plan</h2>
     <p class="hint">Make your final edits in the Plan tab and in column C of the Athlete summary tab first. Publish builds the athlete's plan from the Athlete view and the Athlete summary only, values only, in the published plans folder, with a PDF next to it. Publishing again updates the same file, so the athlete's link does not change.</p>
 
@@ -325,6 +357,59 @@
   $('publish-no').addEventListener('click', function () {
     show('publish-confirm', false);
     fillList('publish-ok', 'Cancelled.', ['Nothing was published.']);
+  });
+
+  $('explain-build').addEventListener('click', function () {
+    var button = $('explain-build');
+    busy(button, true, 'Building...');
+    ['explain-errors', 'explain-warnings', 'explain-info', 'explain-wrap', 'explain-copied'].forEach(function (id) { show(id, false); });
+
+    google.script.run
+      .withSuccessHandler(function (res) {
+        busy(button, false, 'Build explain prompt');
+        if (!res.ok) { fillList('explain-errors', 'Not built:', res.errors); return; }
+        fillList('explain-warnings', 'Check before copying:', res.warnings);
+        fillList('explain-info', 'From the Plan tab:', res.notes);
+        $('explain-prompt').value = res.prompt;
+        show('explain-wrap', true);
+      })
+      .withFailureHandler(function () {
+        busy(button, false, 'Build explain prompt');
+        fillList('explain-errors', 'Not built:', ['Something went wrong. Try again.']);
+      })
+      .buildExplainPrompt({ sheet: $('sheet').value });
+  });
+
+  $('explain-copy').addEventListener('click', function () { copyBox('explain-prompt', 'explain-copied'); });
+  $('explain-copy-fix').addEventListener('click', function () { copyBox('explain-fix-text', 'explain-fix-copied'); });
+
+  $('explain-import').addEventListener('click', function () {
+    var button = $('explain-import');
+    busy(button, true, 'Checking...');
+    ['explain-import-errors', 'explain-ok', 'explain-import-warnings', 'explain-fix-wrap', 'explain-fix-copied'].forEach(function (id) { show(id, false); });
+
+    google.script.run
+      .withSuccessHandler(function (res) {
+        busy(button, false, 'Validate and write');
+        if (!res.ok) {
+          fillList('explain-import-errors', 'Nothing was written. Fix these and paste again:', res.errors);
+          $('explain-fix-text').value = fixRequest(res.errors);
+          show('explain-fix-wrap', true);
+          return;
+        }
+        var s = res.summary;
+        var lines = [s.written + ' week(s): note for athlete and rationale written to the "' + s.tabs[0] + '" tab.'];
+        if (s.locked.length) lines.push('Locked, not changed: weeks ' + weekList(s.locked) + '.');
+        lines.push('"' + s.tabs[1] + '" and "' + s.tabs[2] + '" rewritten (both columns of the summary).');
+        lines.push('Next: read the notes and the Athlete summary column C, then Publish.');
+        fillList('explain-ok', 'Written.', lines);
+        fillList('explain-import-warnings', 'Check these before publishing:', s.warnings);
+      })
+      .withFailureHandler(function () {
+        busy(button, false, 'Validate and write');
+        fillList('explain-import-errors', 'Nothing was written:', ['Something went wrong. Try again.']);
+      })
+      .importExplanation({ sheet: $('sheet').value, reply: $('explain-reply').value });
   });
 
   $('import').addEventListener('click', function () {
