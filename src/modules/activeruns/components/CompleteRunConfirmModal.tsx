@@ -57,6 +57,11 @@ export const CompleteRunConfirmModal: React.FC<CompleteRunConfirmModalProps> = (
             />
             Report an incident
           </label>
+          {reportIncident && (
+            <p className="incident-form__hint">
+              You will fill in the report first. The run is completed when you save it.
+            </p>
+          )}
 
           {error && <div className="incident-form__error" role="alert">{error}</div>}
 
@@ -70,7 +75,13 @@ export const CompleteRunConfirmModal: React.FC<CompleteRunConfirmModalProps> = (
               onClick={() => onConfirm(reportIncident)}
               disabled={completing}
             >
-              {completing ? 'Completing...' : error ? 'Try again' : 'Complete Run'}
+              {completing
+                ? 'Completing...'
+                : reportIncident
+                  ? 'Continue to report'
+                  : error
+                    ? 'Try again'
+                    : 'Complete Run'}
             </button>
           </div>
         </div>

@@ -30,7 +30,7 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
   const [selectedRunBookings, setSelectedRunBookings] = useState<BookingWithMember[] | null>(null);
   const [loadingBookings, setLoadingBookings] = useState(false);
   const [reportIncidentRunIds, setReportIncidentRunIds] = useState<string[]>([]);
-  const [incidentRun, setIncidentRun] = useState<{ id: string; title: string } | null>(null);
+  const [incidentRun, setIncidentRun] = useState<{ id: string; title: string; completeOnSave: boolean } | null>(null);
 
   useEffect(() => {
     loadAssignedRuns();
@@ -232,9 +232,8 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
     }
   };
 
-  // Returns true when the status change was saved (used by the incident tick box)
-  const updateRunStatus = async (runId: string, newStatus: 'in_progress' | 'completed'): Promise<boolean> => {
-    if (!state.user?.id) return false;
+  const updateRunStatus = async (runId: string, newStatus: 'in_progress' | 'completed') => {
+    if (!state.user?.id) return;
 
     try {
       setStatusUpdating(runId);
@@ -257,12 +256,10 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
           }, 500);
         }
       }
-
-      return true;
+      
     } catch (err: any) {
       console.error('Failed to update run status:', err);
       setError(err.message || 'Failed to update run status');
-      return false;
     } finally {
       setStatusUpdating(null);
     }
@@ -274,15 +271,35 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
     );
   };
 
-  // Complete Run is unchanged. When "Report an incident" is ticked, the incident
-  // form opens only once the run has completed, so completing never waits on a
-  // report. If completion fails the tick stays, and a successful retry opens it.
-  const handleCompleteRun = async (run: ScheduledRun) => {
-    const wantsReport = reportIncidentRunIds.includes(run.id);
-    const completed = await updateRunStatus(run.id, 'completed');
-    if (completed && wantsReport) {
-      setReportIncidentRunIds(prev => prev.filter(id => id !== run.id));
-      setIncidentRun({ id: run.id, title: run.run_title });
+  // Unticked: Complete Run is unchanged. Ticked: the report form opens first
+  // with the run still in progress; saving the report then completes the run,
+  // and cancelling leaves it in progress.
+  const handleCompleteRun = (run: ScheduledRun) => {
+    if (reportIncidentRunIds.includes(run.id)) {
+      setIncidentRun({ id: run.id, title: run.run_title, completeOnSave: true });
+      return;
+    }
+    updateRunStatus(run.id, 'completed');
+  };
+
+  // Used by the report form. Calls the service directly so the list does not
+  // reload (and unmount the form) until the form closes.
+  const completeRunForIncident = (runId: string) => async (): Promise<boolean> => {
+    try {
+      await ScheduledRunsService.updateRunStatus(runId, 'completed');
+      return true;
+    } catch (err) {
+      console.error('Failed to complete run:', err);
+      return false;
+    }
+  };
+
+  const handleIncidentClose = (runCompleted: boolean) => {
+    const runId = incidentRun?.id;
+    setIncidentRun(null);
+    if (runCompleted && runId) {
+      setReportIncidentRunIds(prev => prev.filter(id => id !== runId));
+      loadAssignedRuns();
     }
   };
 
@@ -526,7 +543,7 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
                   <button
                     type="button"
                     className="btn btn-secondary incident-resume"
-                    onClick={() => setIncidentRun({ id: run.id, title: run.run_title })}
+                    onClick={() => setIncidentRun({ id: run.id, title: run.run_title, completeOnSave: false })}
                   >
                     Resume unsaved incident report
                   </button>
@@ -720,7 +737,8 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
           isOpen
           runId={incidentRun.id}
           runTitle={incidentRun.title}
-          onClose={() => setIncidentRun(null)}
+          completeRun={incidentRun.completeOnSave ? completeRunForIncident(incidentRun.id) : undefined}
+          onClose={handleIncidentClose}
         />
       )}
     </div>

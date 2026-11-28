@@ -112,6 +112,14 @@ export const RunAttendance: React.FC<RunAttendanceProps> = ({ runId, runTitle, o
   }, [runId]);
 
   const handleConfirmComplete = async (reportIncident: boolean) => {
+    // Ticked: report first with the run still in progress. Saving the report
+    // completes the run; cancelling leaves it in progress on this screen.
+    if (reportIncident) {
+      setShowCompleteConfirm(false);
+      setShowIncidentReport(true);
+      return;
+    }
+
     setCompleting(true);
     setCompleteError('');
     try {
@@ -127,10 +135,18 @@ export const RunAttendance: React.FC<RunAttendanceProps> = ({ runId, runTitle, o
     setCompleting(false);
     setRunStatus('completed');
     setShowCompleteConfirm(false);
-    if (reportIncident) {
-      setShowIncidentReport(true);
-    } else {
-      onBack();
+    onBack();
+  };
+
+  // Used by the report form once a report has saved
+  const completeRunForIncident = async (): Promise<boolean> => {
+    try {
+      await ScheduledRunsService.updateRunStatus(runId, 'completed');
+      setRunStatus('completed');
+      return true;
+    } catch (err) {
+      console.error('Failed to complete run:', err);
+      return false;
     }
   };
 
@@ -782,9 +798,10 @@ export const RunAttendance: React.FC<RunAttendanceProps> = ({ runId, runTitle, o
           isOpen
           runId={runId}
           runTitle={runTitle}
-          onClose={() => {
+          completeRun={completeRunForIncident}
+          onClose={runCompleted => {
             setShowIncidentReport(false);
-            onBack();
+            if (runCompleted) onBack();
           }}
         />
       )}
