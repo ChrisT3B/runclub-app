@@ -31,6 +31,36 @@
   margin-top: var(--space-3);
 }
 
+/* ---------- Manage Attendance: Complete Run ---------- */
+
+.attendance-complete {
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--gray-200);
+}
+
+.action-btn.attendance-complete__btn {
+  width: 100%;
+  min-height: 48px;
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
+}
+
+.modal-content.complete-run-confirm {
+  max-width: 440px;
+}
+
+.complete-run-confirm__body {
+  padding: 0 var(--space-5) var(--space-5);
+}
+
+.complete-run-confirm__text {
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-base);
+  line-height: 1.5;
+  color: var(--gray-900);
+}
+
 /* ---------- Report form modal ---------- */
 
 .modal-content.incident-form {
