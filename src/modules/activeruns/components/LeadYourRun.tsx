@@ -3,6 +3,8 @@ import { useAuth } from '../../auth/context/AuthContext';
 import { ScheduledRunsService, ScheduledRun } from '../../admin/services/scheduledRunsService';
 import { BookingService } from '../../admin/services/bookingService';
 import { supabase } from '../../../services/supabase';
+import { IncidentReportModal } from '../../incidents/components/IncidentReportModal';
+import { IncidentService } from '../../incidents/services/IncidentService';
 
 interface LeadYourRunProps {
   onNavigateToAttendance?: (runId: string, runTitle: string) => void;
@@ -27,6 +29,8 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
   const [statusUpdating, setStatusUpdating] = useState<string | null>(null);
   const [selectedRunBookings, setSelectedRunBookings] = useState<BookingWithMember[] | null>(null);
   const [loadingBookings, setLoadingBookings] = useState(false);
+  const [reportIncidentRunIds, setReportIncidentRunIds] = useState<string[]>([]);
+  const [incidentRun, setIncidentRun] = useState<{ id: string; title: string; completeOnSave: boolean } | null>(null);
 
   useEffect(() => {
     loadAssignedRuns();
@@ -261,6 +265,44 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
     }
   };
 
+  const toggleReportIncident = (runId: string) => {
+    setReportIncidentRunIds(prev =>
+      prev.includes(runId) ? prev.filter(id => id !== runId) : [...prev, runId]
+    );
+  };
+
+  // Unticked: Complete Run is unchanged. Ticked: the report form opens first
+  // with the run still in progress; saving the report then completes the run,
+  // and cancelling leaves it in progress.
+  const handleCompleteRun = (run: ScheduledRun) => {
+    if (reportIncidentRunIds.includes(run.id)) {
+      setIncidentRun({ id: run.id, title: run.run_title, completeOnSave: true });
+      return;
+    }
+    updateRunStatus(run.id, 'completed');
+  };
+
+  // Used by the report form. Calls the service directly so the list does not
+  // reload (and unmount the form) until the form closes.
+  const completeRunForIncident = (runId: string) => async (): Promise<boolean> => {
+    try {
+      await ScheduledRunsService.updateRunStatus(runId, 'completed');
+      return true;
+    } catch (err) {
+      console.error('Failed to complete run:', err);
+      return false;
+    }
+  };
+
+  const handleIncidentClose = (runCompleted: boolean) => {
+    const runId = incidentRun?.id;
+    setIncidentRun(null);
+    if (runCompleted && runId) {
+      setReportIncidentRunIds(prev => prev.filter(id => id !== runId));
+      loadAssignedRuns();
+    }
+  };
+
   const formatDate = (dateString: string) => {
     // Add noon time to avoid timezone issues
     return new Date(dateString + 'T12:00:00').toLocaleDateString('en-GB', {
@@ -416,6 +458,18 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
                   </div>
                 </div>
 
+                {canCompleteRun(run) && (
+                  <label className="incident-tick">
+                    <input
+                      type="checkbox"
+                      className="incident-tick__input"
+                      checked={reportIncidentRunIds.includes(run.id)}
+                      onChange={() => toggleReportIncident(run.id)}
+                    />
+                    Report an incident
+                  </label>
+                )}
+
                 {/* Action Buttons — equal-width row matching All Runs cards */}
                 <div className="run-card-actions-container">
                   {canViewBookings(run) && (
@@ -452,7 +506,7 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
                   {canCompleteRun(run) && (
                     <button
                       className="action-btn action-btn--success"
-                      onClick={() => updateRunStatus(run.id, 'completed')}
+                      onClick={() => handleCompleteRun(run)}
                       disabled={statusUpdating === run.id}
                     >
                       {statusUpdating === run.id ? '⏳' : '✅'}
@@ -483,6 +537,16 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
                   }}>
                     🏃‍♂️ Run started at {new Date(run.started_at).toLocaleTimeString('en-GB')}
                   </div>
+                )}
+
+                {run.run_status === 'completed' && IncidentService.hasDraft(run.id) && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary incident-resume"
+                    onClick={() => setIncidentRun({ id: run.id, title: run.run_title, completeOnSave: false })}
+                  >
+                    Resume unsaved incident report
+                  </button>
                 )}
               </div>
             </div>
@@ -665,6 +729,17 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
             </div>
           </div>
         </div>
+      )}
+
+      {incidentRun && (
+        <IncidentReportModal
+          key={incidentRun.id}
+          isOpen
+          runId={incidentRun.id}
+          runTitle={incidentRun.title}
+          completeRun={incidentRun.completeOnSave ? completeRunForIncident(incidentRun.id) : undefined}
+          onClose={handleIncidentClose}
+        />
       )}
     </div>
   );

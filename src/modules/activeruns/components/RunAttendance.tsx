@@ -3,6 +3,9 @@ import { useAuth } from '../../auth/context/AuthContext';
 import { BookingService } from '../../admin/services/bookingService';
 import { supabase } from '../../../services/supabase';
 import { InvitationService } from '../../../services/invitationService';
+import { ScheduledRunsService } from '../../admin/services/scheduledRunsService';
+import { CompleteRunConfirmModal } from './CompleteRunConfirmModal';
+import { IncidentReportModal } from '../../incidents/components/IncidentReportModal';
 
 interface Member {
   id: string;
@@ -79,10 +82,73 @@ export const RunAttendance: React.FC<RunAttendanceProps> = ({ runId, runTitle, o
   const [sendInvitationToGuest, setSendInvitationToGuest] = useState(false);
   const [guestEmail, setGuestEmail] = useState('');
 
+  // Complete Run (with optional incident report) from this screen
+  const [runStatus, setRunStatus] = useState<string | null>(null);
+  const [showCompleteConfirm, setShowCompleteConfirm] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const [completeError, setCompleteError] = useState('');
+  const [showIncidentReport, setShowIncidentReport] = useState(false);
+
   useEffect(() => {
     loadRunData();
     loadAllMembers();
   }, [runId]);
+
+  // Hide Complete Run if the run is already completed (e.g. by a co-leader).
+  // If the status cannot be read, the button stays available.
+  useEffect(() => {
+    let cancelled = false;
+    supabase
+      .from('scheduled_runs')
+      .select('run_status')
+      .eq('id', runId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!cancelled && data) setRunStatus(data.run_status);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [runId]);
+
+  const handleConfirmComplete = async (reportIncident: boolean) => {
+    // Ticked: report first with the run still in progress. Saving the report
+    // completes the run; cancelling leaves it in progress on this screen.
+    if (reportIncident) {
+      setShowCompleteConfirm(false);
+      setShowIncidentReport(true);
+      return;
+    }
+
+    setCompleting(true);
+    setCompleteError('');
+    try {
+      await ScheduledRunsService.updateRunStatus(runId, 'completed');
+    } catch (err: unknown) {
+      console.error('Failed to complete run:', err);
+      setCompleteError(
+        (err instanceof Error && err.message) || 'The run could not be completed. Check your signal and try again.'
+      );
+      setCompleting(false);
+      return;
+    }
+    setCompleting(false);
+    setRunStatus('completed');
+    setShowCompleteConfirm(false);
+    onBack();
+  };
+
+  // Used by the report form once a report has saved
+  const completeRunForIncident = async (): Promise<boolean> => {
+    try {
+      await ScheduledRunsService.updateRunStatus(runId, 'completed');
+      setRunStatus('completed');
+      return true;
+    } catch (err) {
+      console.error('Failed to complete run:', err);
+      return false;
+    }
+  };
 
         const loadRunData = async () => {
           try {
@@ -700,6 +766,45 @@ export const RunAttendance: React.FC<RunAttendanceProps> = ({ runId, runTitle, o
           )}
         </div>
       </div>
+
+      {/* Complete Run — confirmation offers an incident report */}
+      {runStatus !== 'completed' && (
+        <div className="attendance-complete">
+          <button
+            type="button"
+            className="action-btn action-btn--success attendance-complete__btn"
+            onClick={() => {
+              setCompleteError('');
+              setShowCompleteConfirm(true);
+            }}
+          >
+            ✅ Complete Run
+          </button>
+        </div>
+      )}
+
+      {showCompleteConfirm && (
+        <CompleteRunConfirmModal
+          runTitle={runTitle}
+          completing={completing}
+          error={completeError}
+          onConfirm={handleConfirmComplete}
+          onCancel={() => setShowCompleteConfirm(false)}
+        />
+      )}
+
+      {showIncidentReport && (
+        <IncidentReportModal
+          isOpen
+          runId={runId}
+          runTitle={runTitle}
+          completeRun={completeRunForIncident}
+          onClose={runCompleted => {
+            setShowIncidentReport(false);
+            if (runCompleted) onBack();
+          }}
+        />
+      )}
 
       {/* Add Runner Modal */}
       {showAddRunner && (
