@@ -79,6 +79,7 @@
 <body>
 <main>
   <h1>Plan Proposal</h1>
+  <div id="page-error" class="box box--error hidden"></div>
   <p class="intro">Build a prompt from an athlete sheet, paste it into an AI, import the reply for review, accept it into the Plan tab, then publish the athlete's plan.</p>
 
   <section>
@@ -185,6 +186,15 @@
   </section>
 </main>
 
+<script>
+  // Shows any error from the page's own script, since the Apps Script frame hides them from the console
+  window.addEventListener('error', function (e) {
+    var box = document.getElementById('page-error');
+    if (!box) return;
+    box.textContent = 'The page script stopped: ' + e.message + ' (line ' + e.lineno + ', column ' + e.colno + '). Send this to Claude.';
+    box.classList.remove('hidden');
+  });
+</script>
 <script>
   var $ = function (id) { return document.getElementById(id); };
 
@@ -449,6 +459,16 @@
       })
       .importProposal({ sheet: $('sheet').value, reply: $('reply').value });
   });
+  window.planProposalReady = true;
+</script>
+<script>
+  if (!window.planProposalReady) {
+    var box = document.getElementById('page-error');
+    if (box && box.classList.contains('hidden')) {
+      box.textContent = 'The page script did not finish loading, so the buttons will not work. Send this to Claude.';
+      box.classList.remove('hidden');
+    }
+  }
 </script>
 </body>
 </html>
