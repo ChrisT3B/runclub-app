@@ -331,23 +331,16 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
 
   const getRunStatusBadge = (status: string) => {
     const statusConfig = {
-      scheduled: { bg: '#f3f4f6', color: '#6b7280', text: 'Scheduled' },
-      in_progress: { bg: '#fef3c7', color: '#92400e', text: 'In Progress' },
-      completed: { bg: '#dcfce7', color: '#166534', text: 'Completed' },
-      cancelled: { bg: '#fee2e2', color: '#dc2626', text: 'Cancelled' }
+      scheduled: { modifier: 'scheduled', text: 'Scheduled' },
+      in_progress: { modifier: 'in-progress', text: 'In Progress' },
+      completed: { modifier: 'completed', text: 'Completed' },
+      cancelled: { modifier: 'cancelled', text: 'Cancelled' }
     };
 
     const config = statusConfig[status as keyof typeof statusConfig] || statusConfig.scheduled;
 
     return (
-      <span style={{
-        background: config.bg,
-        color: config.color,
-        padding: '4px 12px',
-        borderRadius: '12px',
-        fontSize: '12px',
-        fontWeight: '500'
-      }}>
+      <span className={`lead-run__badge lead-run__badge--${config.modifier}`}>
         {config.text}
       </span>
     );
@@ -377,7 +370,7 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
 
   if (loading) {
     return (
-      <div style={{ textAlign: 'center', padding: '40px' }}>
+      <div className="attendance-loading">
         <div>Loading your assigned runs...</div>
       </div>
     );
@@ -391,75 +384,68 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
       </div>
 
       {error && (
-        <div style={{ 
-          background: '#fef2f2', 
-          border: '1px solid #fecaca', 
-          color: '#dc2626', 
-          padding: '12px', 
-          borderRadius: '6px', 
-          marginBottom: '20px' 
-        }}>
+        <div className="attendance-error">
           {error}
         </div>
       )}
 
       {assignedRuns.length === 0 ? (
         <div className="card">
-          <div className="card-content" style={{ textAlign: 'center', padding: '60px 20px' }}>
-            <div style={{ fontSize: '48px', marginBottom: '16px' }}>🏃‍♂️</div>
-            <h3 style={{ marginBottom: '8px', color: 'var(--gray-900)' }}>No Assigned Runs</h3>
-            <p style={{ color: 'var(--gray-600)', marginBottom: '20px' }}>
+          <div className="card-content lead-run-empty">
+            <div className="attendance-empty__icon">🏃‍♂️</div>
+            <h3 className="lead-run-empty__title">No Assigned Runs</h3>
+            <p className="lead-run-empty__text">
               You don't have any runs assigned to you at the moment.
             </p>
-            <p style={{ fontSize: '14px', color: 'var(--gray-500)' }}>
+            <p className="lead-run-empty__hint">
               Check with admins or assign yourself to runs from the Scheduled Runs page.
             </p>
           </div>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div className="lead-run-list">
           {assignedRuns.map((run) => (
             <div key={run.id} className="card">
               <div className="card-header">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                <div className="lead-run__header">
                   <div>
                     <h3 className="card-title">{run.run_title}</h3>
-                    <p style={{ color: 'var(--gray-600)', margin: '4px 0' }}>
+                    <p className="lead-run__date">
                       📅 {formatDate(run.run_date)} at {formatTime(run.run_time)}
                     </p>
                   </div>
                   {getRunStatusBadge(run.run_status)}
                 </div>
               </div>
-              
+
               <div className="card-content">
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '20px', marginBottom: '20px' }}>
+                <div className="lead-run__details">
                   <div>
-                    <div style={{ fontSize: '14px', fontWeight: '500', color: 'var(--gray-500)', marginBottom: '4px' }}>
+                    <div className="lead-run__label">
                       Meeting Point:
                     </div>
-                    <div style={{ color: 'var(--gray-900)' }}>📍 {run.meeting_point}</div>
+                    <div className="lead-run__value">📍 {run.meeting_point}</div>
                   </div>
-                  
+
                   <div>
-                    <div style={{ fontSize: '14px', fontWeight: '500', color: 'var(--gray-500)', marginBottom: '4px' }}>
+                    <div className="lead-run__label">
                       Distance:
                     </div>
-                    <div style={{ color: 'var(--gray-900)' }}>🏃‍♂️ {run.approximate_distance}</div>
+                    <div className="lead-run__value">🏃‍♂️ {run.approximate_distance}</div>
                   </div>
-                  
+
                   <div>
-                    <div style={{ fontSize: '14px', fontWeight: '500', color: 'var(--gray-500)', marginBottom: '4px' }}>
+                    <div className="lead-run__label">
                       Participants:
                     </div>
-                    <div style={{ color: 'var(--gray-900)' }}>
+                    <div className="lead-run__value">
                       👥 {run.bookings_count || 0} / {run.max_participants}
                     </div>
                   </div>
                 </div>
 
                 {canCompleteRun(run) && (
-                  <label className="incident-tick">
+                  <label className="incident-tick lead-run__incident-tick">
                     <input
                       type="checkbox"
                       className="incident-tick__input"
@@ -470,42 +456,45 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
                   </label>
                 )}
 
-                {/* Action Buttons — equal-width row matching All Runs cards */}
-                <div className="run-card-actions-container">
-                  {canViewBookings(run) && (
-                    <button
-                      className="action-btn action-btn--primary"
-                      onClick={() => loadRunBookings(run.id)}
-                      disabled={loadingBookings}
-                    >
-                      {loadingBookings ? '⏳' : '👥'}
-                      {loadingBookings ? 'Loading...' : `View Bookings (${run.bookings_count || 0})`}
-                    </button>
-                  )}
+                {/* Action Buttons — square tiles, then Complete Run full width */}
+                <div className="attendance-actions">
+                  <div className="attendance-actions__tiles">
+                    {canViewBookings(run) && (
+                      <button
+                        className="action-btn action-btn--primary attendance-actions__tile"
+                        onClick={() => loadRunBookings(run.id)}
+                        disabled={loadingBookings}
+                      >
+                        <span className="attendance-actions__icon">{loadingBookings ? '⏳' : '👥'}</span>
+                        <span className="attendance-actions__label">{loadingBookings ? 'Loading...' : `View Bookings (${run.bookings_count || 0})`}</span>
+                      </button>
+                    )}
 
-                  {canStartRun(run) && (
-                    <button
-                      className="action-btn action-btn--primary"
-                      onClick={() => updateRunStatus(run.id, 'in_progress')}
-                      disabled={statusUpdating === run.id}
-                    >
-                      {statusUpdating === run.id ? '⏳' : '▶️'}
-                      {statusUpdating === run.id ? 'Starting...' : 'Start Run'}
-                    </button>
-                  )}
+                    {canStartRun(run) && (
+                      <button
+                        className="action-btn action-btn--primary attendance-actions__tile"
+                        onClick={() => updateRunStatus(run.id, 'in_progress')}
+                        disabled={statusUpdating === run.id}
+                      >
+                        <span className="attendance-actions__icon">{statusUpdating === run.id ? '⏳' : '▶️'}</span>
+                        <span className="attendance-actions__label">{statusUpdating === run.id ? 'Starting...' : 'Start Run'}</span>
+                      </button>
+                    )}
 
-                  {canManageAttendance(run) && (
-                    <button
-                      className="action-btn action-btn--primary"
-                      onClick={() => onNavigateToAttendance?.(run.id, run.run_title)}
-                    >
-                      📝 Manage Attendance
-                    </button>
-                  )}
+                    {canManageAttendance(run) && (
+                      <button
+                        className="action-btn action-btn--primary attendance-actions__tile"
+                        onClick={() => onNavigateToAttendance?.(run.id, run.run_title)}
+                      >
+                        <span className="attendance-actions__icon">📝</span>
+                        <span className="attendance-actions__label">Manage Attendance</span>
+                      </button>
+                    )}
+                  </div>
 
                   {canCompleteRun(run) && (
                     <button
-                      className="action-btn action-btn--success"
+                      className="action-btn action-btn--success attendance-actions__complete"
                       onClick={() => handleCompleteRun(run)}
                       disabled={statusUpdating === run.id}
                     >
@@ -515,10 +504,10 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
                   )}
 
                   {run.run_status === 'completed' && (
-                    <div className="action-status" style={{ color: '#16a34a', fontWeight: 500 }}>
+                    <div className="action-status attendance-actions__status">
                       ✅ Run completed
                       {run.completed_at && (
-                        <span style={{ color: 'var(--gray-500)', fontSize: '12px', marginLeft: '6px' }}>
+                        <span className="attendance-actions__status-time">
                           at {new Date(run.completed_at).toLocaleTimeString('en-GB')}
                         </span>
                       )}
@@ -527,14 +516,7 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
                 </div>
 
                 {run.run_status === 'in_progress' && run.started_at && (
-                  <div style={{
-                    marginTop: '12px',
-                    padding: '8px 12px',
-                    background: '#fef3c7',
-                    borderRadius: '6px',
-                    fontSize: '14px',
-                    color: '#92400e'
-                  }}>
+                  <div className="lead-run__started">
                     🏃‍♂️ Run started at {new Date(run.started_at).toLocaleTimeString('en-GB')}
                   </div>
                 )}
@@ -542,7 +524,7 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
                 {run.run_status === 'completed' && IncidentService.hasDraft(run.id) && (
                   <button
                     type="button"
-                    className="btn btn-secondary incident-resume"
+                    className="btn btn-secondary incident-resume lead-run__resume"
                     onClick={() => setIncidentRun({ id: run.id, title: run.run_title, completeOnSave: false })}
                   >
                     Resume unsaved incident report
@@ -556,116 +538,51 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
 
       {/* Bookings Modal */}
       {selectedRunBookings && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          backgroundColor: 'rgba(0, 0, 0, 0.5)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 1000,
-          padding: '20px'
-        }}>
-          <div style={{
-            backgroundColor: 'white',
-            borderRadius: '12px',
-            maxWidth: '600px',
-            width: '100%',
-            maxHeight: '80vh',
-            overflow: 'auto',
-            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)'
-          }}>
+        <div className="bookings-modal">
+          <div className="bookings-modal__panel">
             {/* Modal Header */}
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              padding: '24px 24px 16px 24px',
-              borderBottom: '1px solid var(--gray-200)'
-            }}>
+            <div className="bookings-modal__header">
               <div>
-                <h3 style={{ margin: '0 0 4px 0', fontSize: '20px', fontWeight: '600', color: 'var(--gray-900)' }}>
+                <h3 className="bookings-modal__title">
                   👥 Run Bookings
                 </h3>
-                <p style={{ margin: 0, fontSize: '14px', color: 'var(--gray-600)' }}>
+                <p className="bookings-modal__subtitle">
                   {selectedRunBookings.length} member{selectedRunBookings.length !== 1 ? 's' : ''} booked
                 </p>
               </div>
               <button
                 onClick={() => setSelectedRunBookings(null)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--gray-400)',
-                  cursor: 'pointer',
-                  fontSize: '24px',
-                  padding: '4px',
-                  borderRadius: '4px',
-                  transition: 'color 0.2s ease'
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.color = 'var(--gray-600)';
-                  e.currentTarget.style.background = 'var(--gray-100)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = 'var(--gray-400)';
-                  e.currentTarget.style.background = 'none';
-                }}
+                className="bookings-modal__close"
               >
                 ✕
               </button>
             </div>
 
             {/* Modal Content */}
-            <div style={{ padding: '24px' }}>
+            <div className="bookings-modal__body">
               {selectedRunBookings.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--gray-500)' }}>
-                  <div style={{ fontSize: '48px', marginBottom: '16px' }}>👥</div>
-                  <h4 style={{ marginBottom: '8px', color: 'var(--gray-900)' }}>No Bookings Yet</h4>
-                  <p style={{ margin: 0 }}>No members have booked this run yet.</p>
+                <div className="attendance-empty">
+                  <div className="attendance-empty__icon">👥</div>
+                  <h4 className="attendance-empty__title">No Bookings Yet</h4>
+                  <p className="attendance-empty__text">No members have booked this run yet.</p>
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div className="bookings-modal__list">
                   {selectedRunBookings.map((booking) => (
-                    <div 
+                    <div
                       key={booking.id}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        padding: '16px',
-                        background: 'var(--gray-50)',
-                        borderRadius: '8px',
-                        border: '1px solid var(--gray-200)'
-                      }}
+                      className="bookings-modal__row"
                     >
-                      <div style={{ flex: 1 }}>
-                        <div style={{ fontWeight: '600', color: 'var(--gray-900)', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <div className="bookings-modal__info">
+                        <div className="bookings-modal__name">
                           {booking.member_name}
                           {booking.booking_type === 'c25k_participant' && (
-                            <span style={{
-                              background: '#dbeafe',
-                              color: '#1e40af',
-                              padding: '2px 6px',
-                              borderRadius: '4px',
-                              fontSize: '11px',
-                              fontWeight: '600'
-                            }}>
+                            <span className="attendance-badge attendance-badge--c25k">
                               C25k
                             </span>
                           )}
                           {booking.booking_type === 'buddy' && (
-                            <span style={{
-                              background: '#fef3c7',
-                              color: '#92400e',
-                              padding: '2px 6px',
-                              borderRadius: '4px',
-                              fontSize: '11px',
-                              fontWeight: '600'
-                            }}>
+                            <span className="attendance-badge attendance-badge--buddy">
                               Buddy
                             </span>
                           )}
@@ -673,41 +590,26 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
                             <span
                               title="Bringing a dog"
                               aria-label="Bringing a dog"
-                              style={{
-                                background: '#dcfce7',
-                                color: '#166534',
-                                padding: '2px 6px',
-                                borderRadius: '4px',
-                                fontSize: '11px',
-                                fontWeight: '600'
-                              }}
+                              className="attendance-badge attendance-badge--dog"
                             >
                               🐕 Dog
                             </span>
                           )}
                         </div>
-                        <div style={{ fontSize: '14px', color: 'var(--gray-600)' }}>
+                        <div className="bookings-modal__contact">
                           📧 {booking.member_email}
                         </div>
                         {booking.member_phone && (
-                          <div style={{ fontSize: '14px', color: 'var(--gray-600)' }}>
+                          <div className="bookings-modal__contact">
                             📱 {booking.member_phone}
                           </div>
                         )}
                       </div>
-                      <div style={{ textAlign: 'right' }}>
-                        <div style={{
-                          background: '#dcfce7',
-                          color: '#166534',
-                          padding: '4px 8px',
-                          borderRadius: '12px',
-                          fontSize: '12px',
-                          fontWeight: '500',
-                          marginBottom: '4px'
-                        }}>
+                      <div className="bookings-modal__meta">
+                        <div className="bookings-modal__booked">
                           ✅ Booked
                         </div>
-                        <div style={{ fontSize: '12px', color: 'var(--gray-500)' }}>
+                        <div className="bookings-modal__date">
                           {formatBookingDate(booking.booking_date)}
                         </div>
                       </div>
@@ -717,11 +619,10 @@ export const LeadYourRun: React.FC<LeadYourRunProps> = ({ onNavigateToAttendance
               )}
 
               {/* Modal Actions */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '24px' }}>
+              <div className="bookings-modal__actions">
                 <button
                   onClick={() => setSelectedRunBookings(null)}
-                  className="btn btn-primary"
-                  style={{ fontSize: '14px' }}
+                  className="btn btn-primary bookings-modal__done"
                 >
                   Close
                 </button>

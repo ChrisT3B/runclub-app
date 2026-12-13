@@ -1,0 +1,589 @@
+/* 📁 src/styles/04-pages/active-runs.css */
+
+/* ==============================================
+   ACTIVE RUNS — Lead Your Runs and Manage Attendance
+   (WP-AttendanceReadability-v1)
+   Read on a phone, often in poor light: nothing under
+   --font-sm, grey text no lighter than --gray-700,
+   tap targets at least 48px.
+   ============================================== */
+
+/* ---------- Shared: loading, error, empty states ---------- */
+
+.attendance-loading {
+  text-align: center;
+  padding: var(--space-10);
+}
+
+.attendance-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: var(--red-primary);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-5);
+}
+
+.attendance-empty {
+  text-align: center;
+  padding: var(--space-10) var(--space-5);
+  color: var(--gray-700);
+}
+
+.attendance-empty__icon {
+  font-size: var(--font-3xl);
+  margin-bottom: var(--space-4);
+}
+
+.attendance-empty__title {
+  margin: 0 0 var(--space-2) 0;
+  color: var(--gray-900);
+}
+
+.attendance-empty__text {
+  margin: 0;
+}
+
+/* ---------- Shared: booking type badges ---------- */
+
+.attendance-badge {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-sm);
+  font-weight: var(--font-semibold);
+  line-height: 1.2;
+}
+
+.attendance-badge--c25k {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.attendance-badge--buddy {
+  background: #fef3c7;
+  color: var(--warning-text);
+}
+
+.attendance-badge--dog {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.attendance-badge--manual {
+  background: #fef3c7;
+  color: var(--warning-text);
+  font-weight: var(--font-medium);
+}
+
+/* ==============================================
+   MANAGE ATTENDANCE (RunAttendance.tsx)
+   ============================================== */
+
+/* ---------- Header ---------- */
+
+.attendance-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin-bottom: var(--space-2);
+}
+
+.btn.attendance-header__back {
+  font-size: var(--font-sm);
+}
+
+@media (max-width: 480px) {
+  /* Back button on its own line above the title */
+  .attendance-header {
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+}
+
+/* ---------- Summary: one compact row ---------- */
+
+.attendance-summary {
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-2);
+}
+
+.attendance-summary__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.attendance-summary__item {
+  text-align: center;
+  min-width: 0;
+}
+
+.attendance-summary__count {
+  font-size: var(--font-xl);
+  font-weight: var(--font-bold);
+  color: var(--gray-900);
+  line-height: 1.2;
+}
+
+.attendance-summary__count--present {
+  color: var(--red-primary);
+}
+
+.attendance-summary__count--absent {
+  color: var(--gray-700);
+}
+
+.attendance-summary__label {
+  font-size: var(--font-sm);
+  color: var(--gray-700);
+  line-height: 1.2;
+}
+
+/* ---------- Add Runner ---------- */
+
+.attendance-add {
+  margin-bottom: var(--space-5);
+}
+
+.btn.attendance-add__btn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ---------- Runner list and rows ---------- */
+
+.attendance-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.attendance-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--gray-200);
+  border-left-width: 6px;
+}
+
+.attendance-row--unmarked {
+  background: var(--gray-50);
+  border-color: var(--gray-200);
+  border-left-color: var(--gray-300);
+}
+
+.attendance-row--present {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  border-left-color: #16a34a;
+}
+
+.attendance-row--absent {
+  background: #fef2f2;
+  border-color: #fecaca;
+  border-left-color: var(--red-primary);
+}
+
+.attendance-row__info {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.attendance-row__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+  font-size: var(--font-xl);
+  font-weight: var(--font-bold);
+  color: var(--gray-900);
+}
+
+.attendance-row__phone {
+  font-size: var(--font-base);
+  color: var(--gray-700);
+  margin-bottom: var(--space-1);
+}
+
+/* ✓ PRESENT 18:32 / ✗ ABSENT 18:32 — only on marked rows */
+.attendance-row__status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  font-size: var(--font-base);
+  font-weight: var(--font-bold);
+  color: var(--gray-900);
+}
+
+.attendance-row__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: stretch;
+  flex: 0 1 180px;
+  width: 100%;
+  max-width: 100%;
+}
+
+.attendance-row__buttons {
+  display: flex;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.btn.attendance-row__emergency {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px var(--space-3);
+  font-size: var(--font-sm);
+  background: #fff7ed;
+  border-color: #fed7aa;
+  color: #ea580c;
+}
+
+/* ==============================================
+   LEAD YOUR RUNS (LeadYourRun.tsx)
+   ============================================== */
+
+.lead-run-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.card-content.lead-run-empty {
+  text-align: center;
+  padding: 60px var(--space-5);
+}
+
+.lead-run-empty__title {
+  margin-bottom: var(--space-2);
+  color: var(--gray-900);
+}
+
+.lead-run-empty__text {
+  color: var(--gray-700);
+  margin-bottom: var(--space-5);
+}
+
+.lead-run-empty__hint {
+  font-size: var(--font-sm);
+  color: var(--gray-700);
+}
+
+/* ---------- Card header ---------- */
+
+.lead-run__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.lead-run__date {
+  margin: var(--space-1) 0;
+  font-size: var(--font-base);
+  color: var(--gray-700);
+}
+
+.lead-run__badge {
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-xl);
+  font-size: var(--font-sm);
+  font-weight: var(--font-bold);
+  white-space: nowrap;
+}
+
+.lead-run__badge--scheduled {
+  background: var(--gray-100);
+  color: var(--gray-700);
+}
+
+.lead-run__badge--in-progress {
+  background: #fef3c7;
+  color: var(--warning-text);
+}
+
+.lead-run__badge--completed {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.lead-run__badge--cancelled {
+  background: #fee2e2;
+  color: var(--red-primary);
+}
+
+/* ---------- Run details ---------- */
+
+.lead-run__details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-5);
+  margin-bottom: var(--space-5);
+}
+
+.lead-run__label {
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
+  color: var(--gray-700);
+  margin-bottom: var(--space-1);
+}
+
+.lead-run__value {
+  font-size: var(--font-lg);
+  color: var(--gray-900);
+}
+
+/* Report an incident tick box: tap target up to 48px */
+.incident-tick.lead-run__incident-tick {
+  min-height: 48px;
+}
+
+/* ---------- Action buttons ----------
+   Replaces .run-card-actions-container on this screen only, because
+   that container forces a single row of small buttons with forced
+   overrides (Buttons.css, RunCard.css, runs-hub.css). Layout carried across:
+   buttons sit inside the card's full width and keep equal widths;
+   .action-status keeps its padding and centred text. */
+
+.attendance-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6); /* 24px between the tiles and Complete Run */
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.attendance-actions__tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.attendance-actions__tiles:empty {
+  display: none;
+}
+
+.attendance-actions .attendance-actions__tile {
+  flex-direction: column;
+  aspect-ratio: 1 / 1;
+  min-height: 120px;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-2);
+  gap: var(--space-2);
+  font-size: var(--font-lg);
+  font-weight: var(--font-bold);
+  line-height: 1.2;
+  text-align: center;
+  white-space: normal;
+}
+
+/* Only one tile shown (e.g. View Bookings on a run that is not today):
+   full width bar rather than a square */
+.attendance-actions .attendance-actions__tile:only-child {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  aspect-ratio: auto;
+  min-height: 64px;
+}
+
+.attendance-actions__icon {
+  font-size: var(--font-2xl);
+  line-height: 1;
+}
+
+.attendance-actions__label {
+  overflow-wrap: break-word;
+}
+
+.attendance-actions .attendance-actions__complete {
+  width: 100%;
+  min-height: 64px;
+  margin: 0;
+  font-size: var(--font-lg);
+  font-weight: var(--font-bold);
+  white-space: normal;
+}
+
+.attendance-actions .attendance-actions__status {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-base);
+  font-weight: var(--font-medium);
+  color: #16a34a;
+}
+
+.attendance-actions__status-time {
+  margin-left: var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--gray-700);
+}
+
+/* ---------- Run started banner ---------- */
+
+.lead-run__started {
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: #fef3c7;
+  border-radius: var(--radius-md);
+  font-size: var(--font-base);
+  color: var(--warning-text);
+}
+
+.btn.lead-run__resume {
+  min-height: 48px;
+  font-size: var(--font-base);
+}
+
+/* ==============================================
+   VIEW BOOKINGS MODAL (LeadYourRun.tsx)
+   ============================================== */
+
+.bookings-modal {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: var(--space-5);
+}
+
+.bookings-modal__panel {
+  background-color: white;
+  border-radius: var(--radius-xl);
+  max-width: 600px;
+  width: 100%;
+  max-height: 80vh;
+  overflow: auto;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+}
+
+.bookings-modal__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-6) var(--space-4) var(--space-6);
+  border-bottom: 1px solid var(--gray-200);
+}
+
+.bookings-modal__title {
+  margin: 0 0 var(--space-1) 0;
+  font-size: var(--font-xl);
+  font-weight: var(--font-semibold);
+  color: var(--gray-900);
+}
+
+.bookings-modal__subtitle {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--gray-700);
+}
+
+.bookings-modal__close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 48px;
+  min-height: 48px;
+  padding: var(--space-1);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--gray-700);
+  font-size: var(--font-2xl);
+  cursor: pointer;
+  transition: color 0.2s ease, background 0.2s ease;
+}
+
+.bookings-modal__close:hover {
+  color: var(--gray-900);
+  background: var(--gray-100);
+}
+
+.bookings-modal__body {
+  padding: var(--space-6);
+}
+
+.bookings-modal__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.bookings-modal__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--gray-50);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--gray-200);
+}
+
+.bookings-modal__info {
+  flex: 1;
+  min-width: 0;
+}
+
+.bookings-modal__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+  font-size: var(--font-lg);
+  font-weight: var(--font-semibold);
+  color: var(--gray-900);
+}
+
+.bookings-modal__contact {
+  font-size: var(--font-base);
+  color: var(--gray-700);
+  overflow-wrap: anywhere;
+}
+
+.bookings-modal__meta {
+  text-align: right;
+}
+
+.bookings-modal__booked {
+  background: #dcfce7;
+  color: #166534;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xl);
+  font-size: var(--font-sm);
+  font-weight: var(--font-medium);
+  margin-bottom: var(--space-1);
+}
+
+.bookings-modal__date {
+  font-size: var(--font-sm);
+  color: var(--gray-700);
+}
+
+.bookings-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-6);
+}
+
+.btn.bookings-modal__done {
+  min-height: 48px;
+  font-size: var(--font-base);
+}
