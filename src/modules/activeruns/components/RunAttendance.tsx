@@ -526,7 +526,7 @@ export const RunAttendance: React.FC<RunAttendanceProps> = ({ runId, runTitle, o
 
   if (loading) {
     return (
-      <div style={{ textAlign: 'center', padding: '40px' }}>
+      <div className="attendance-loading">
         <div>Loading attendance data...</div>
       </div>
     );
@@ -535,11 +535,10 @@ export const RunAttendance: React.FC<RunAttendanceProps> = ({ runId, runTitle, o
   return (
     <div>
       <div className="page-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '8px' }}>
+        <div className="attendance-header">
           <button
             onClick={onBack}
-            className="btn btn-primary"
-            style={{ fontSize: '14px' }}
+            className="btn btn-primary attendance-header__back"
           >
             ← Back to Runs
           </button>
@@ -551,50 +550,40 @@ export const RunAttendance: React.FC<RunAttendanceProps> = ({ runId, runTitle, o
       </div>
 
       {/* Summary Stats */}
-      <div className="card" style={{ marginBottom: '24px' }}>
-        <div className="card-content">
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '20px' }}>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '2rem', fontWeight: 'bold', color: 'var(--red-primary)', marginBottom: '4px' }}>
-                {presentCount}
-              </div>
-              <div style={{ fontSize: '14px', color: 'var(--gray-600)' }}>Present</div>
+      <div className="card attendance-summary">
+        <div className="attendance-summary__grid">
+          <div className="attendance-summary__item">
+            <div className="attendance-summary__count attendance-summary__count--present">
+              {presentCount}
             </div>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '2rem', fontWeight: 'bold', color: 'var(--gray-500)', marginBottom: '4px' }}>
-                {totalCount - presentCount}
-              </div>
-              <div style={{ fontSize: '14px', color: 'var(--gray-600)' }}>Absent/Unknown</div>
+            <div className="attendance-summary__label">Present</div>
+          </div>
+          <div className="attendance-summary__item">
+            <div className="attendance-summary__count attendance-summary__count--absent">
+              {totalCount - presentCount}
             </div>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '2rem', fontWeight: 'bold', color: 'var(--gray-700)', marginBottom: '4px' }}>
-                {totalCount}
-              </div>
-              <div style={{ fontSize: '14px', color: 'var(--gray-600)' }}>Total Runners</div>
+            <div className="attendance-summary__label">Absent/Unknown</div>
+          </div>
+          <div className="attendance-summary__item">
+            <div className="attendance-summary__count">
+              {totalCount}
             </div>
+            <div className="attendance-summary__label">Total Runners</div>
           </div>
         </div>
       </div>
 
       {error && (
-        <div style={{ 
-          background: '#fef2f2', 
-          border: '1px solid #fecaca', 
-          color: '#dc2626', 
-          padding: '12px', 
-          borderRadius: '6px', 
-          marginBottom: '20px' 
-        }}>
+        <div className="attendance-error">
           {error}
         </div>
       )}
 
       {/* Add Runner Button */}
-      <div style={{ marginBottom: '20px' }}>
+      <div className="attendance-add">
         <button
           onClick={() => setShowAddRunner(true)}
-          className="btn btn-primary"
-          style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+          className="btn btn-primary attendance-add__btn"
         >
           ➕ Add Runner to Attendance
         </button>
@@ -607,64 +596,39 @@ export const RunAttendance: React.FC<RunAttendanceProps> = ({ runId, runTitle, o
         </div>
         <div className="card-content">
           {bookings.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '40px', color: 'var(--gray-500)' }}>
-              <div style={{ fontSize: '48px', marginBottom: '16px' }}>👥</div>
-              <h3 style={{ margin: '0 0 8px 0' }}>No Runners Yet</h3>
-              <p style={{ margin: '0' }}>Add runners to start taking attendance.</p>
+            <div className="attendance-empty">
+              <div className="attendance-empty__icon">👥</div>
+              <h3 className="attendance-empty__title">No Runners Yet</h3>
+              <p className="attendance-empty__text">Add runners to start taking attendance.</p>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div className="attendance-list">
               {bookings.map((booking) => {
                 const attendanceRecord = getAttendanceStatus(booking.member_id);
                 const isPresent = attendanceRecord?.marked_present;
                 const isMarked = attendanceRecord !== undefined;
-                
+
                 return (
                   <div
                     key={booking.id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: '12px',
-                      padding: '16px',
-                      background: isPresent ? '#f0fdf4' : isMarked ? '#fef2f2' : 'var(--gray-50)',
-                      borderRadius: '8px',
-                      border: `1px solid ${isPresent ? '#bbf7d0' : isMarked ? '#fecaca' : 'var(--gray-200)'}`
-                    }}
+                    className={`attendance-row ${
+                      isPresent
+                        ? 'attendance-row--present'
+                        : isMarked
+                          ? 'attendance-row--absent'
+                          : 'attendance-row--unmarked'
+                    }`}
                   >
-                    <div style={{ flex: '1 1 200px', minWidth: 0 }}>
-                      <div style={{ 
-                        fontWeight: '600', 
-                        color: 'var(--gray-900)', 
-                        marginBottom: '4px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px'
-                      }}>
+                    <div className="attendance-row__info">
+                      <div className="attendance-row__name">
                         {booking.member?.full_name || 'Unknown Member'}
                         {booking.booking_type === 'c25k_participant' && (
-                          <span style={{
-                            background: '#dbeafe',
-                            color: '#1e40af',
-                            padding: '2px 6px',
-                            borderRadius: '4px',
-                            fontSize: '11px',
-                            fontWeight: '600'
-                          }}>
+                          <span className="attendance-badge attendance-badge--c25k">
                             C25k
                           </span>
                         )}
                         {booking.booking_type === 'buddy' && (
-                          <span style={{
-                            background: '#fef3c7',
-                            color: '#92400e',
-                            padding: '2px 6px',
-                            borderRadius: '4px',
-                            fontSize: '11px',
-                            fontWeight: '600'
-                          }}>
+                          <span className="attendance-badge attendance-badge--buddy">
                             Buddy
                           </span>
                         )}
@@ -672,64 +636,45 @@ export const RunAttendance: React.FC<RunAttendanceProps> = ({ runId, runTitle, o
                           <span
                             title="Bringing a dog"
                             aria-label="Bringing a dog"
-                            style={{
-                              background: '#dcfce7',
-                              color: '#166534',
-                              padding: '2px 6px',
-                              borderRadius: '4px',
-                              fontSize: '11px',
-                              fontWeight: '600'
-                            }}
+                            className="attendance-badge attendance-badge--dog"
                           >
                             🐕 Dog
                           </span>
                         )}
                         {booking.is_manual_addition && (
-                          <span style={{
-                            background: '#fef3c7',
-                            color: '#92400e',
-                            padding: '2px 6px',
-                            borderRadius: '4px',
-                            fontSize: '11px',
-                            fontWeight: '500'
-                          }}>
+                          <span className="attendance-badge attendance-badge--manual">
                             Added by LIRF
                           </span>
                         )}
                       </div>
                       {booking.member?.phone && (
-                        <div style={{ fontSize: '14px', color: 'var(--gray-600)', marginBottom: '4px' }}>
+                        <div className="attendance-row__phone">
                           📱 {booking.member.phone}
                         </div>
                       )}
-                      {isMarked && attendanceRecord.marked_at && (
-                        <div style={{ fontSize: '12px', color: 'var(--gray-500)', marginTop: '4px' }}>
-                          Marked at {formatTime(attendanceRecord.marked_at)}
+                      {isMarked && (
+                        <div className="attendance-row__status">
+                          <span>{isPresent ? '✓ PRESENT' : '✗ ABSENT'}</span>
+                          {attendanceRecord.marked_at && (
+                            <span>{formatTime(attendanceRecord.marked_at)}</span>
+                          )}
                         </div>
                       )}
                     </div>
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'stretch', flex: '0 1 180px', width: '100%', maxWidth: '100%' }}>
+                    <div className="attendance-row__actions">
                       {/* Emergency Info Button */}
                       {booking.member && isPresent && (
                         <button
                           onClick={() => setSelectedMember(booking.member!)}
-                          className="btn btn-secondary"
-                          style={{ 
-                            fontSize: '12px',
-                            padding: '6px 12px',
-                            background: '#fff7ed',
-                            borderColor: '#fed7aa',
-                            color: '#ea580c',
-                            width: '100%'
-                          }}
+                          className="btn btn-secondary attendance-row__emergency"
                         >
                           🚨 Emergency Info
                         </button>
                       )}
 
                       {/* Attendance Buttons */}
-                      <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+                      <div className="attendance-row__buttons">
                         <button
                           onClick={() => markAttendance(booking.member_id, true)}
                           disabled={saving === booking.member_id}

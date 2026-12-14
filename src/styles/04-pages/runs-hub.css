@@ -72,13 +72,14 @@
 
 .attendance-btn {
   flex: 1;
-  font-size: 14px;
+  min-height: 48px;
+  font-size: var(--font-base);
   padding: 8px 16px;
   border-radius: 6px;
   border: 1px solid transparent;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
-  font-weight: 500;
+  font-weight: var(--font-semibold);
   font-family: var(--font-heading);
   display: inline-flex;
   align-items: center;
@@ -118,13 +119,13 @@
 /* Inactive — the "other option" once a state has been chosen */
 .attendance-btn--inactive {
   background: white;
-  border-color: var(--gray-300);
-  color: var(--gray-500);
+  border-color: var(--gray-400);
+  color: var(--gray-700);
 }
 
 .attendance-btn--inactive:hover:not(:disabled) {
   background: var(--gray-50);
-  color: var(--gray-700);
+  color: var(--gray-900);
 }
 
 /* Selected — pairs with --present or --absent to add a clear ring */
